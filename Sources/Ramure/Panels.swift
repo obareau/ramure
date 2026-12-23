@@ -29,7 +29,7 @@ final class KeyCap: NSControl {
     private var attributes: [NSAttributedString.Key: Any] {
         [.font: Theme.mono(9.5, bold: true), .foregroundColor: lit ? NSColor(hex: 0x171512) : Theme.cream]
     }
-    override var intrinsicContentSize: NSSize { NSSize(width: max(42, (label as NSString).size(withAttributes: attributes).width + 12), height: 42) }
+    override var intrinsicContentSize: NSSize { NSSize(width: max(38, (label as NSString).size(withAttributes: attributes).width + 12), height: 42) }
 
     override func mouseDown(with e: NSEvent) { if isEnabled { down = true } }
     override func mouseDragged(with e: NSEvent) { if isEnabled { down = bounds.contains(convert(e.locationInWindow, from: nil)) } }
@@ -111,20 +111,21 @@ final class Header: NSView {
         let y: CGFloat = 8
         var x: CGFloat = 140
         for g in groups {
-            for k in g {
+            for k in g where !k.isHidden {
                 let s = k.intrinsicContentSize
                 k.frame = NSRect(x: x, y: y, width: s.width, height: s.height)
                 x += s.width + 4
             }
-            x += 12
+            if g.contains(where: { !$0.isHidden }) { x += 7 }
         }
         var right = bounds.width - 16
         let room = right - x
         let w = min(180, max(110, room - 226))
         search.frame = NSRect(x: right - w, y: y + 9, width: w, height: 24)
         right -= w + 12
-        screen.frame = NSRect(x: right - 210, y: y, width: 210, height: 42)
-        screen.isHidden = right - 210 < x - 8
+        let wide = min(210, right - x + 8)
+        screen.frame = NSRect(x: right - wide, y: y, width: max(0, wide), height: 42)
+        screen.isHidden = wide < 150
     }
 
     override func draw(_ r: NSRect) {

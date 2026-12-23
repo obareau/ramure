@@ -147,7 +147,7 @@ final class Conductor: NSView {
         default:
             switch e.charactersIgnoringModifiers?.lowercased() {
             case "r": if !e.isARepeat { zero() }
-            case let k? where ["d", "v", "m"].contains(k): if !e.isARepeat { game(Character(k)) }
+            case let k? where ["d", "p", "v", "m", "n"].contains(k): if !e.isARepeat { game(Character(k)) }
             case "f": if !e.isARepeat { full() }
             default: break
             }

@@ -31,6 +31,9 @@ struct Arrow: Codable, Equatable {
     var label = ""
     var both = false
     var color: String?
+    /// Un câble de patch : ce qui y passe, et les prises où il part et arrive.
+    var kind: Signal?
+    var plug, socket: String?
 }
 
 /// Une idée et tout ce qui en part. Type valeur : annuler, c'est remettre l'ancienne carte.
@@ -57,6 +60,12 @@ struct Idea: Codable, Equatable {
     var cloud: String?
     var style: String?
     var look = Look()
+    /// Idées sœurs réunies par une accolade, dont celle-ci est le résumé. Vide : une idée comme les autres.
+    var gathers: [UUID] = []
+    /// Posée à la main ; absent : la carte la range toute seule.
+    var spot: Spot?
+    /// Fiche du canon dont parle cette idée.
+    var canon: Canon?
 
     /// Durée affichée : celle qu'on a prévue, sinon celle du son.
     var time: Double? { seconds ?? sound?.seconds }
@@ -65,7 +74,7 @@ struct Idea: Codable, Equatable {
         self.text = text; self.note = note; self.lamp = lamp; self.done = done; self.children = children
     }
 
-    private enum Key: String, CodingKey { case id, text, note, link, lamp, done, secret, folded, side, children, detail, icons, attributes, picture, sound, seconds, cloud, style, look }
+    private enum Key: String, CodingKey { case id, text, note, link, lamp, done, secret, folded, side, children, detail, icons, attributes, picture, sound, seconds, cloud, style, look, canon, spot, gathers }
 
     /// Tolérant : un champ absent prend sa valeur par défaut. Tout nouveau champ doit être ajouté ici.
     init(from d: Decoder) throws {
@@ -89,6 +98,9 @@ struct Idea: Codable, Equatable {
         cloud = try c.decodeIfPresent(String.self, forKey: .cloud)
         style = try c.decodeIfPresent(String.self, forKey: .style)
         look = try c.decodeIfPresent(Look.self, forKey: .look) ?? Look()
+        canon = try c.decodeIfPresent(Canon.self, forKey: .canon)
+        gathers = try c.decodeIfPresent([UUID].self, forKey: .gathers) ?? []
+        spot = try c.decodeIfPresent(Spot.self, forKey: .spot).flatMap { $0.sane ? $0 : nil }
     }
 
     func encode(to e: Encoder) throws {
@@ -111,6 +123,9 @@ struct Idea: Codable, Equatable {
         try c.encodeIfPresent(seconds, forKey: .seconds)
         try c.encodeIfPresent(cloud, forKey: .cloud)
         try c.encodeIfPresent(style, forKey: .style)
+        try c.encodeIfPresent(canon, forKey: .canon)
+        try c.encodeIfPresent(spot, forKey: .spot)
+        if !gathers.isEmpty { try c.encode(gathers, forKey: .gathers) }
         if !look.isEmpty { try c.encode(look, forKey: .look) }
     }
 
@@ -153,6 +168,22 @@ struct Idea: Codable, Equatable {
         return nil
     }
 
+    /// Range les enfants par ordre alphabétique. Une accolade reste entière : ses idées se trient entre elles.
+    mutating func sortChildren() {
+        func order(_ kids: [Idea], _ braces: [Idea]) -> [Idea] {
+            var rest = kids, units: [[Idea]] = []
+            for b in braces where !braces.contains(where: { $0.id != b.id && Set(b.gathers).isStrictSubset(of: $0.gathers) }) {
+                let inside = rest.filter { b.gathers.contains($0.id) }
+                guard !inside.isEmpty else { units.append([b]); continue }
+                rest.removeAll { b.gathers.contains($0.id) }
+                units.append(order(inside, braces.filter { $0.id != b.id && Set($0.gathers).isSubset(of: b.gathers) }) + [b])
+            }
+            units += rest.map { [$0] }
+            return units.sorted { $0[0].text.localizedStandardCompare($1[0].text) == .orderedAscending }.flatMap { $0 }
+        }
+        children = order(children.filter(\.gathers.isEmpty), children.filter { !$0.gathers.isEmpty })
+    }
+
     /// Ne garde que `keep` et les idées qui y mènent.
     func filtered(_ keep: Set<UUID>) -> Idea? {
         let kids = children.compactMap { $0.filtered(keep) }
@@ -178,6 +209,7 @@ struct Clip: Codable {
         for k in c.ideas.indices {
             c.ideas[k].mutateAll { i, _ in
                 if i.link.hasPrefix("#"), let o = UUID(uuidString: String(i.link.dropFirst())), let n = new[o] { i.link = "#" + n.uuidString }
+                i.gathers = i.gathers.compactMap { new[$0] }
             }
         }
         c.arrows = arrows.compactMap { a in
@@ -190,19 +222,38 @@ struct Clip: Codable {
     }
 }
 
+/// Place choisie à la main, mesurée depuis le centre du parent : si le parent bouge, elle suit.
+/// `x` vise le bord tourné vers le parent ; un texte qui s'allonge pousse donc vers l'extérieur.
+struct Spot: Codable, Equatable, Hashable {
+    var x: Double, y: Double, left: Bool
+    var sane: Bool { x.isFinite && y.isFinite && abs(x) < 100_000 && abs(y) < 100_000 }
+
+    init(x: Double, y: Double, left: Bool) { self.x = x; self.y = y; self.left = left }
+    init(_ f: CGRect, from p: CGRect) {
+        left = f.midX < p.midX
+        x = Double((left ? f.maxX : f.minX) - p.midX).rounded(); y = Double(f.midY - p.midY).rounded()
+    }
+    func frame(_ s: CGSize, from p: CGRect) -> CGRect {
+        CGRect(x: p.midX + CGFloat(x) - (left ? s.width : 0), y: p.midY + CGFloat(y) - s.height / 2, width: s.width, height: s.height)
+    }
+}
+
 struct MindMap: Codable, Equatable {
-    static let current = 4
+    static let current = 8
+    static let levelNames = ["centre", "branches", "idées", "détails"]
     var version = MindMap.current
     var root: Idea
     var arrows: [Arrow] = []
     var images: [String: Data] = [:]
     var styles: [NamedStyle] = []
+    /// L'habit de tout un niveau : centre, branches, idées, puis tout ce qui est plus profond. Les niveaux absents gardent l'allure de Ramure.
+    var levels: [Look] = []
     /// Vrai : branches des deux côtés. Faux : tout part vers la droite.
     var twoSided = true
 
     init(root: Idea) { self.root = root; normalize() }
 
-    private enum CodingKeys: String, CodingKey { case version, root, arrows, images, styles, twoSided }
+    private enum CodingKeys: String, CodingKey { case version, root, arrows, images, styles, levels, twoSided }
 
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
@@ -213,13 +264,15 @@ struct MindMap: Codable, Equatable {
         arrows = try c.decodeIfPresent([Arrow].self, forKey: .arrows) ?? []
         images = try c.decodeIfPresent([String: Data].self, forKey: .images) ?? [:]
         styles = try c.decodeIfPresent([NamedStyle].self, forKey: .styles) ?? []
+        levels = Array((try c.decodeIfPresent([Look].self, forKey: .levels) ?? []).prefix(4))
         root = try c.decode(Idea.self, forKey: .root)
         twoSided = try c.decodeIfPresent(Bool.self, forKey: .twoSided) ?? true
         normalize()
     }
 
     /// Identifiants uniques, et un côté pour chaque branche principale.
-    mutating func normalize() {
+    mutating func normalize() { settle(); tidyBraces() }
+    private mutating func settle() {
         var seen = Set<UUID>()
         root.mutateAll { i, depth in
             if !seen.insert(i.id).inserted { i.id = UUID(); seen.insert(i.id) }
@@ -239,10 +292,11 @@ struct MindMap: Codable, Equatable {
 
     /// Retire les flèches sans bout et les images que plus personne n'affiche.
     mutating func prune() {
+        tidyBraces()
         guard !arrows.isEmpty || !images.isEmpty else { return }
         var ids = Set<UUID>(), used = Set<String>()
         root.walk { ids.insert($0.id); if let p = $0.picture { used.insert(p.id) } }
-        arrows.removeAll { $0.from == $0.to || !ids.contains($0.from) || !ids.contains($0.to) }
+        arrows.removeAll { ($0.from == $0.to && $0.kind == nil) || !ids.contains($0.from) || !ids.contains($0.to) }
         if used.count != images.count { images = images.filter { used.contains($0.key) } }
     }
 
@@ -271,13 +325,14 @@ struct MindMap: Codable, Equatable {
         }
     }
 
-    /// La carte telle que les joueurs peuvent la voir : ni idées voilées, ni notes, ni sons, ni durées.
+    /// La carte telle que les joueurs peuvent la voir : ni idées voilées, ni notes, ni sons, ni durées, ni attributs à étoile.
     var forPlayers: MindMap {
         var m = self
         m.root.secret = false
         m.root.mutateAll { i, _ in
             i.children.removeAll(where: \.secret)
-            i.note = ""; i.sound = nil; i.seconds = nil
+            i.attributes.removeAll { $0.name.trimmingCharacters(in: .whitespaces).hasPrefix("*") }
+            i.note = ""; i.sound = nil; i.canon = nil; i.seconds = nil
         }
         var ids = Set<String>()
         m.root.walk { ids.insert("#" + $0.id.uuidString) }
@@ -290,11 +345,23 @@ struct MindMap: Codable, Equatable {
         return m
     }
 
-    /// Habit réel : celui de l'idée par-dessus celui de son style.
-    func look(of i: Idea) -> Look {
+    func level(_ depth: Int) -> Look { let k = min(depth, 3); return levels.indices.contains(k) ? levels[k] : Look() }
+
+    mutating func setLevel(_ depth: Int, _ body: (inout Look) -> Void) {
+        let k = min(depth, 3)
+        while levels.count <= k { levels.append(Look()) }
+        body(&levels[k])
+        while levels.last?.isEmpty == true { levels.removeLast() }
+    }
+
+    /// Habit propre d'une idée : le sien par-dessus celui de son style nommé.
+    func own(_ i: Idea) -> Look {
         guard let n = i.style, let s = styles.first(where: { $0.name == n }) else { return i.look }
         return i.look.over(s.look)
     }
+
+    /// Habit réel : le sien, puis son style, puis celui de son niveau.
+    func look(of i: Idea, at depth: Int) -> Look { own(i).over(level(depth)) }
 
     /// Les idées choisies sans celles qu'une autre emporte déjà, dans l'ordre de la carte.
     func tops(_ chosen: Set<UUID>) -> [Idea] {
@@ -337,6 +404,8 @@ struct MindMap: Codable, Equatable {
 
     mutating func insert(_ idea: Idea, in parent: UUID, at index: Int? = nil, side: Int? = nil) {
         var idea = idea
+        // Rangée ailleurs, elle reprend place dans la file.
+        idea.spot = nil
         idea.side = parent == root.id ? (side ?? lighterSide) : nil
         root.mutate(parent) { p in
             p.children.insert(idea, at: min(max(index ?? p.children.count, 0), p.children.count))
@@ -355,14 +424,134 @@ struct MindMap: Codable, Equatable {
         return true
     }
 
+    // MARK: accolades
+
+    /// Chaque accolade couvre une suite d'idées sœurs du même côté ; son résumé se range juste après la dernière.
+    mutating func tidyBraces() {
+        var any = false
+        root.walk { if !$0.gathers.isEmpty { any = true } }
+        guard any else { return }
+        root.gathers = []
+        root.mutateAll { p, _ in
+            guard p.children.contains(where: { !$0.gathers.isEmpty }) else { return }
+            var plain = p.children.filter(\.gathers.isEmpty), braces: [Idea] = []
+            for (k, i) in p.children.enumerated() where !i.gathers.isEmpty {
+                var s = i
+                s.gathers = Self.run(of: i.gathers, in: plain, side: i.side)
+                if s.gathers.isEmpty {
+                    // Plus personne à réunir : le résumé redevient une idée, là où il était.
+                    let next = p.children[k...].first { n in plain.contains { $0.id == n.id } }
+                    plain.insert(s, at: next.flatMap { n in plain.firstIndex { $0.id == n.id } } ?? plain.count)
+                } else { braces.append(s) }
+            }
+            for s in braces.sorted(by: { $0.gathers.count < $1.gathers.count }) {
+                var at = plain.firstIndex { $0.id == s.gathers.last! }! + 1
+                while at < plain.count, !plain[at].gathers.isEmpty { at += 1 }
+                plain.insert(s, at: at)
+            }
+            p.children = plain
+        }
+    }
+
+    /// De la première à la dernière de `ids`, sans trou.
+    private static func run(of ids: [UUID], in kids: [Idea], side: Int?) -> [UUID] {
+        let line = kids.filter { $0.gathers.isEmpty && $0.side == side }.map(\.id), want = Set(ids)
+        guard let a = line.firstIndex(where: want.contains), let b = line.lastIndex(where: want.contains) else { return [] }
+        return Array(line[a...b])
+    }
+
+    /// Ce que réunirait une accolade posée sur `ids` : leur parent et les idées couvertes. Rien si elles n'ont pas le même parent,
+    /// ne sont pas du même côté, ou si l'accolade en couperait une autre.
+    func gatherable(_ ids: [UUID]) -> (parent: Idea, members: [UUID])? {
+        guard let first = ids.first, let p = parent(of: first) else { return nil }
+        var want: [UUID] = []
+        for id in ids {
+            guard let i = p.children.first(where: { $0.id == id }) else { return nil }
+            want += i.gathers.isEmpty ? [id] : i.gathers
+        }
+        let side = p.children.first { $0.id == first }?.side
+        guard p.children.allSatisfy({ !want.contains($0.id) || $0.side == side }) else { return nil }
+        let run = Self.run(of: want, in: p.children, side: side), new = Set(run)
+        for b in p.children where !b.gathers.isEmpty {
+            let old = Set(b.gathers)
+            if old == new || !(old.isDisjoint(with: new) || old.isSubset(of: new) || new.isSubset(of: old)) { return nil }
+        }
+        return run.isEmpty ? nil : (p, run)
+    }
+
+    private var braces: [(id: UUID, members: Set<UUID>)] {
+        var l: [(UUID, Set<UUID>)] = []
+        root.walk { if !$0.gathers.isEmpty { l.append(($0.id, Set($0.gathers))) } }
+        return l
+    }
+
+    /// Une accolade dont toutes les idées sont choisies se déplace d'un bloc : son résumé les remplace.
+    func grouped(_ ids: [UUID]) -> [UUID] {
+        var out = ids
+        for b in braces.sorted(by: { $0.members.count > $1.members.count }) where b.members.isSubset(of: Set(out)) {
+            let at = out.firstIndex { b.members.contains($0) }!
+            out[at] = b.id
+            out = out.enumerated().filter { $0.offset == at || ($0.element != b.id && !b.members.contains($0.element)) }.map(\.element)
+        }
+        return out
+    }
+
+    /// Déplace plusieurs branches. Une accolade prise en entier emporte son résumé ; une idée qui s'en éloigne la quitte.
+    mutating func move(_ ids: [UUID], to parent: UUID, before sibling: UUID? = nil, side: Int? = nil) {
+        let old = braces
+        var all = ids
+        for b in old where b.members.isSubset(of: Set(ids)) && !ids.contains(b.id) { all.append(b.id) }
+        for id in all {
+            if let b = old.first(where: { $0.id == id }), self.parent(of: id)?.id == parent, b.members.isDisjoint(with: all) {
+                // Le résumé seul ne peut pas quitter son accolade en restant sous le même parent.
+                root.mutate(id) { $0.spot = nil }
+            } else { move(id, to: parent, before: sibling, side: side) }
+        }
+        let gone = Set(all), kids = root.find(parent)?.children ?? []
+        for b in old where !b.members.isDisjoint(with: gone) && !b.members.isSubset(of: gone) {
+            guard let s = kids.first(where: { $0.id == b.id }), let at = kids.firstIndex(where: { gone.contains($0.id) }) else { continue }
+            func stays(_ i: Idea) -> Bool { i.gathers.isEmpty && i.side == s.side && !gone.contains(i.id) }
+            let near = [kids[..<at].last(where: stays), kids[at...].first(where: stays)]
+            if !near.contains(where: { $0.map { b.members.contains($0.id) } == true }) { root.mutate(b.id) { $0.gathers.removeAll(where: gone.contains) } }
+        }
+        tidyBraces()
+    }
+
+    /// Fait passer toute une accolade par-dessus sa voisine, ou par-dessus l'accolade voisine.
+    private mutating func shiftBrace(_ s: Idea, in p: Idea, by step: Int) -> Bool {
+        let line = p.children.filter { $0.gathers.isEmpty && $0.side == s.side }.map(\.id), mine = Set(s.gathers)
+        guard let a = line.firstIndex(where: mine.contains), let b = line.lastIndex(where: mine.contains) else { return false }
+        let n = step > 0 ? b + 1 : a - 1
+        guard line.indices.contains(n) else { return false }
+        let other = p.children.filter { $0.gathers.contains(line[n]) && mine.isDisjoint(with: $0.gathers) }.max { $0.gathers.count < $1.gathers.count }
+        // Une accolade plus large qui contient la mienne mais pas la voisine en perdrait le fil : on s'arrête à son bord.
+        if p.children.contains(where: { $0.id != s.id && mine.isSubset(of: $0.gathers) && !$0.gathers.contains(line[n]) }) { return false }
+        let hop = other?.gathers ?? [line[n]]
+        root.mutate(p.id) { p in
+            let moving = p.children.filter { hop.contains($0.id) }
+            p.children.removeAll { hop.contains($0.id) }
+            let at = step > 0 ? p.children.firstIndex { mine.contains($0.id) }! : p.children.lastIndex { mine.contains($0.id) }! + 1
+            p.children.insert(contentsOf: moving, at: at)
+        }
+        tidyBraces()
+        return true
+    }
+
     /// Monte ou descend parmi les sœurs (du même côté, au premier niveau).
     @discardableResult
     mutating func shift(_ id: UUID, by step: Int) -> Bool {
         guard let p = parent(of: id), let i = p.children.firstIndex(where: { $0.id == id }) else { return false }
+        if !p.children[i].gathers.isEmpty { return shiftBrace(p.children[i], in: p, by: step) }
         var j = i + step
-        while p.children.indices.contains(j), twoSided, p.children[j].side != p.children[i].side { j += step }
+        while p.children.indices.contains(j), !p.children[j].gathers.isEmpty || (twoSided && p.children[j].side != p.children[i].side) { j += step }
         guard p.children.indices.contains(j) else { return false }
-        root.mutate(p.id) { $0.children.swapAt(i, j) }
+        let other = p.children[j].id
+        root.mutate(p.id) { p in
+            p.children.swapAt(i, j)
+            // Passer par-dessus une idée du dehors fait sortir de l'accolade.
+            for k in p.children.indices where p.children[k].gathers.contains(id) && !p.children[k].gathers.contains(other) { p.children[k].gathers.removeAll { $0 == id } }
+        }
+        tidyBraces()
         return true
     }
 
@@ -371,8 +560,12 @@ struct MindMap: Codable, Equatable {
     mutating func promote(_ id: UUID) -> Bool {
         guard let path = root.path(to: id), path.count > 1 else { return false }
         if path.count == 2 {
-            guard twoSided else { return false }
-            root.mutate(id) { $0.side = -($0.side ?? 1) }
+            // Un résumé reste du côté de ce qu'il réunit.
+            guard twoSided, root.find(id)?.gathers.isEmpty == true else { return false }
+            root.mutate(id) { i in
+                i.side = -(i.side ?? 1)
+                if let s = i.spot { i.spot = Spot(x: -s.x, y: s.y, left: !s.left) }
+            }
             return true
         }
         let parent = path[path.count - 2], grand = path[path.count - 3]
@@ -388,7 +581,7 @@ struct MindMap: Codable, Equatable {
     mutating func demote(_ id: UUID) -> Bool {
         guard let p = parent(of: id), let i = p.children.firstIndex(where: { $0.id == id }) else { return false }
         let me = p.children[i]
-        guard let above = p.children[..<i].last(where: { !twoSided || $0.side == me.side }) else { return false }
+        guard let above = p.children[..<i].last(where: { $0.gathers.isEmpty && (!twoSided || $0.side == me.side) }) else { return false }
         return move(id, to: above.id)
     }
 

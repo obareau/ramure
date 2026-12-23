@@ -3,7 +3,7 @@ import AppKit
 /// La fenêtre des joueurs : la même carte, sans rien de ce que le MJ garde pour lui. On la pose sur le second écran.
 final class Players: NSObject, NSWindowDelegate {
     let window: NSWindow
-    private let mirror = Editor(), canvas: Canvas, spot = Spot(), board = Board()
+    private let mirror = Editor(), canvas: Canvas, spot = Spot(), board = Board(), drape = Drape(), tray = Tray(frame: NSRect(origin: .zero, size: Tray.size))
     private(set) var shown: UUID?
     var closed: () -> Void = {}
 
@@ -13,7 +13,14 @@ final class Players: NSObject, NSWindowDelegate {
         override var isFlipped: Bool { true }
         override var acceptsFirstResponder: Bool { true }
         override func hitTest(_ p: NSPoint) -> NSView? { super.hitTest(p) == nil ? nil : self }
-        override func layout() { super.layout(); subviews.forEach { $0.frame = bounds } }
+        override func layout() { super.layout(); subviews.forEach { if !($0 is Tray) { $0.frame = bounds } }; place() }
+        /// Le dé des joueurs grandit avec l'écran : on le lit du bout de la table.
+        private func place() {
+            guard let t = subviews.first(where: { $0 is Tray }) else { return }
+            let k = max(1, min(bounds.width / 1000, bounds.height / 650) * 1.4), s = NSSize(width: Tray.size.width * k, height: Tray.size.height * k)
+            t.frame = NSRect(x: bounds.midX - s.width / 2, y: bounds.height - s.height - 30 * k, width: s.width, height: s.height)
+            t.setBoundsSize(Tray.size)
+        }
         override func scrollWheel(with e: NSEvent) { canvas?.scrollWheel(with: e) }
         override func magnify(with e: NSEvent) { canvas?.magnify(with: e) }
         override func mouseDown(with e: NSEvent) { if e.clickCount == 2 { window?.toggleFullScreen(nil) } }
@@ -36,8 +43,8 @@ final class Players: NSObject, NSWindowDelegate {
         window.delegate = self
         mirror.changed = { [weak self] in self?.canvas.reload() }
         board.canvas = canvas
-        spot.isHidden = true
-        [canvas, spot].forEach(board.addSubview)
+        spot.isHidden = true; drape.isHidden = true
+        [canvas, spot, tray, drape].forEach(board.addSubview)
         board.toolTip = "Double-clic ou F : plein écran"
         window.contentView = board
         // Un second écran est sans doute celui des joueurs.
@@ -46,7 +53,25 @@ final class Players: NSObject, NSWindowDelegate {
         } else if let f = beside?.frame { window.setFrameOrigin(NSPoint(x: f.minX + 60, y: f.minY + 40)) }
     }
 
-    func windowWillClose(_ n: Notification) { closed() }
+    func windowWillClose(_ n: Notification) { tray.close(); closed() }
+
+    /// Rideau : l'écran ne montre plus rien, le temps de préparer la suite.
+    var curtain: Bool { get { !drape.isHidden } set { drape.isHidden = !newValue } }
+
+    /// Un lancer fait devant tout le monde. `name` est vide quand l'idée tirée est voilée.
+    func roll(_ t: Throw, name: String) { tray.roll(t, name: name) }
+
+    private final class Drape: NSView {
+        override var isOpaque: Bool { true }
+        override var isFlipped: Bool { true }
+        override func draw(_ r: NSRect) {
+            guard let c = NSGraphicsContext.current?.cgContext else { return }
+            NSColor(hex: 0x0E0E0D).setFill(); bounds.fill()
+            let h = max(24, bounds.height / 14), cell = max(3, (h / 9).rounded())
+            Renderer.weave(c, "rideau", CGRect(x: 0, y: 0, width: bounds.width, height: h), Theme.accent, cell: cell)
+            Renderer.weave(c, "rideau", CGRect(x: 0, y: bounds.height - h, width: bounds.width, height: h), Theme.accent, cell: cell)
+        }
+    }
 
     func update(_ map: MindMap, night: Bool) {
         let m = map.forPlayers

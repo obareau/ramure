@@ -40,12 +40,24 @@ final class Canvas: NSView, NSTextViewDelegate {
     /// Dossier de la carte, et quoi faire d'un son introuvable.
     var home: () -> URL? = { nil }
     var lost: (UUID) -> Void = { _ in }
+    /// Clic sur le voyant du canon.
+    var openCard: (UUID) -> Void = { _ in }
+    /// Mode patch : ce qu'on tire est un câble. `signal` vide : deviné d'après les prises.
+    var patching = false { didSet { needsDisplay = true } }
+    var signal: Signal? { didSet { needsDisplay = true } }
+    /// Pose libre : glisser une idée la laisse où on la lâche, au lieu de la ranger.
+    var loose = false
+    private var grab = CGPoint.zero, floating = false
+    private var plugging: (id: UUID, jack: Jack)?
+    /// Court message en haut de la carte.
+    private var notice: String? { didSet { needsDisplay = true } }
+    private var noticeTimer: Timer?
     private var pointer = CGPoint.zero, lasso: CGRect?
 
     private var field: Field?, editingID: UUID?, isNew = false
     private let fieldUndo = UndoManager()
 
-    private enum Press { case none, pan(CGPoint), node(UUID, CGPoint), drag(UUID), map, link(UUID, CGPoint), lasso(CGPoint), grip(UUID, CGFloat, Picture) }
+    private enum Press { case none, pan(CGPoint), node(UUID, CGPoint), drag(UUID), map, link(UUID, CGPoint), lasso(CGPoint), grip(UUID, CGFloat, Picture), jack(UUID, Jack, CGPoint) }
     private var press = Press.none
     private var dragPoint = CGPoint.zero, drop: Layout.Drop?, lifted: Set<UUID> = []
 
@@ -57,7 +69,7 @@ final class Canvas: NSView, NSTextViewDelegate {
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
         setAccessibilityLabel("Carte")
-        for n in [Player.changed, Waves.ready] { NotificationCenter.default.addObserver(self, selector: #selector(heard), name: n, object: nil) }
+        for n in [Player.changed, Waves.ready, Vault.ready] { NotificationCenter.default.addObserver(self, selector: #selector(heard), name: n, object: nil) }
         registerForDraggedTypes([.fileURL, .URL, .png, .tiff, .string])
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -85,7 +97,8 @@ final class Canvas: NSView, NSTextViewDelegate {
         layout = Layout(shownMap(), size: Renderer.size)
         if let a = arrow, !editor.map.arrows.contains(where: { $0.id == a }) { arrow = nil }
         for n in layout.nodes where shown[n.id] == nil {
-            // Une idée neuve pousse depuis le bout de son parent.
+            // Une idée neuve pousse depuis le bout de son parent ; un résumé, depuis son accolade.
+            if layout.braces[n.id] != nil, !needsFit { shown[n.id] = n.frame.offsetBy(dx: -n.side * 20, dy: 0); fades[n.id] = 0; continue }
             if let pid = n.parent, let p = layout[pid], let pf = shown[pid], !needsFit {
                 var q = p
                 q.side = n.side
@@ -237,11 +250,16 @@ final class Canvas: NSView, NSTextViewDelegate {
         r.home = home(); r.playing = Player.shared.idea; r.paused = !Player.shared.playing; r.progress = Player.shared.progress
         r.images = editor.map.images; r.arrows = editor.map.arrows; r.arrow = arrow
         r.chosen = Set(editor.chosen)
+        r.patching = patching && !display
         if display { r.selected = nil; r.hovered = nil; r.chosen = [] }
         r.draw(c)
         if let id = linking, let n = layout[id] {
             let end = node(at: pointer).flatMap { $0.id == id ? nil : frame($0) } ?? CGRect(origin: pointer, size: .zero).insetBy(dx: 5, dy: 5)
             Renderer.stroke(Renderer.curve(frame(n), end), c, color: Theme.accent, width: 2.2, both: false, dashed: false)
+        }
+        if let p = plugging, let n = layout[p.id], let a = Renderer.hole(p.jack, n, frame(n)) {
+            let t = target(pointer), b = t.flatMap { t in t.jack.flatMap { Renderer.hole($0, t.node, frame(t.node)) } } ?? pointer
+            Renderer.patch(Renderer.hang(a, b), c, color: NSColor(css: (signal ?? Signal.guess(p.jack.name, t?.jack?.name)).css)!, on: false, scale: scale)
         }
         if let l = lasso {
             c.setFillColor(Theme.accent.withAlphaComponent(0.12).cgColor); c.fill(l)
@@ -250,17 +268,74 @@ final class Canvas: NSView, NSTextViewDelegate {
         if case .drag(let id) = press { drawDrag(c, id) }
         c.restoreGState()
         drawOverview(c)
+        drawPicker(c)
         drawPill(c)
     }
 
     /// Bandeau en haut : ce qui est en cours, et comment en sortir.
     private var pill: (text: String, box: CGRect)? {
         let t: String
-        if linking != nil { t = "Clique l'idée à relier — Échap abandonne" }
+        if let notice { t = notice }
+        else if linking != nil { t = "Clique l'idée à relier — Échap abandonne" }
         else if let f = focus { t = "◂ Toute la carte   ·   " + (editor.map.root.find(f)?.text.components(separatedBy: .newlines)[0].prefix(40) ?? "") }
         else { return nil }
         let w = (t as NSString).size(withAttributes: [.font: Theme.mono(11, bold: true)]).width + 28
-        return (t, CGRect(x: bounds.midX - w / 2, y: 12, width: w, height: 28))
+        return (t, CGRect(x: bounds.midX - w / 2, y: patching ? 58 : 12, width: w, height: 28))
+    }
+
+    private func say(_ s: String) {
+        guard !s.isEmpty else { return }
+        NSSound.beep()
+        notice = s
+        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [.announcement: s, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+        noticeTimer?.invalidate()
+        noticeTimer = Timer.scheduledTimer(withTimeInterval: 2.5, repeats: false) { [weak self] _ in self?.notice = nil }
+    }
+
+    // MARK: patch
+
+    /// Le râtelier : la couleur du prochain câble.
+    private var picker: [(signal: Signal?, box: CGRect)] {
+        guard patching, !display else { return [] }
+        let w: CGFloat = 62, all: [Signal?] = [nil] + Signal.allCases, x = bounds.midX - w * CGFloat(all.count) / 2
+        return all.enumerated().map { ($1, CGRect(x: x + CGFloat($0) * w, y: 10, width: w, height: 40)) }
+    }
+
+    private func drawPicker(_ c: CGContext) {
+        let list = picker
+        guard let f = list.first, let l = list.last else { return }
+        let box = f.box.union(l.box).insetBy(dx: -8, dy: 0), p = CGPath(roundedRect: box, cornerWidth: 6, cornerHeight: 6, transform: nil)
+        c.addPath(p); c.setFillColor(NSColor(hex: 0x141311, 0.95).cgColor); c.fillPath()
+        c.addPath(p); c.setStrokeColor(NSColor(hex: 0x484848).cgColor); c.setLineWidth(1); c.strokePath()
+        for (s, b) in list {
+            let on = s == signal, h = CGPoint(x: b.midX, y: b.minY + 14)
+            func disc(_ r: CGFloat, _ col: NSColor) { c.setFillColor(col.cgColor); c.fillEllipse(in: CGRect(x: h.x - r, y: h.y - r, width: r * 2, height: r * 2)) }
+            if on { disc(10, Theme.cream) }
+            if let s { disc(7.5, NSColor(css: s.css)!) }
+            else {
+                for (k, s) in Signal.allCases.enumerated() {
+                    c.move(to: h); c.addArc(center: h, radius: 7.5, startAngle: CGFloat(k) * .pi / 2, endAngle: CGFloat(k + 1) * .pi / 2, clockwise: false)
+                    c.closePath(); c.setFillColor(NSColor(css: s.css)!.cgColor); c.fillPath()
+                }
+            }
+            disc(3, NSColor(hex: 0x0E0E0D))
+            let t = (s?.label ?? "AUTO") as NSString, a: [NSAttributedString.Key: Any] = [.font: Theme.mono(9, bold: true), .foregroundColor: on ? Theme.cream : Theme.cream.withAlphaComponent(0.6)]
+            t.draw(at: CGPoint(x: b.midX - t.size(withAttributes: a).width / 2, y: b.minY + 26), withAttributes: a)
+        }
+    }
+
+    private func target(_ m: CGPoint) -> (node: Placed, jack: Jack?)? { node(at: m).map { ($0, Renderer.jack(at: m, $0, frame($0))) } }
+
+    /// Branche un câble, ou dit pourquoi il ne se branche pas.
+    @discardableResult
+    func plug(_ a: UUID, _ ja: Jack?, _ b: UUID, _ jb: Jack?) -> Bool {
+        switch Patch.cable(editor.map, a, ja, b, jb, signal) {
+        case .success(let c):
+            editor.perform("Brancher") { $0.arrows.append(c) }
+            arrow = c.id
+            return true
+        case .failure(let no): say(no.text); return false
+        }
     }
 
     private func drawPill(_ c: CGContext) {
@@ -269,7 +344,32 @@ final class Canvas: NSView, NSTextViewDelegate {
         (t as NSString).draw(at: CGPoint(x: box.minX + 14, y: box.minY + 7), withAttributes: [.font: Theme.mono(11, bold: true), .foregroundColor: NSColor(hex: 0x171512)])
     }
 
+    /// Où retombe une idée qu'on pose à la main : elle garde l'écart entre la souris et son bord.
+    private func landing(_ id: UUID) -> (CGRect, Spot)? {
+        guard let n = layout[id], let p = n.parent.flatMap({ layout[$0] }) else { return nil }
+        let f = n.frame.offsetBy(dx: dragPoint.x - grab.x, dy: dragPoint.y - grab.y)
+        return (f, Spot(f, from: p.frame))
+    }
+
+    private func drawFloating(_ c: CGContext) {
+        var r = Renderer(layout: layout)
+        r.frames = shown
+        let hooks = r.hooks()
+        for i in editor.map.tops(Set(editor.chosen)) {
+            guard var n = layout[i.id], let p = n.parent.flatMap({ layout[$0] }), let (f, s) = landing(i.id) else { continue }
+            n.side = s.left ? -1 : 1; n.idea.spot = s
+            var (a, b, up) = Renderer.ends(p, frame(p), n, f)
+            if let h = hooks[i.id] { (a, b, up) = (h.tip, n.into(f), false) }
+            Renderer.cable(c, from: a, to: b, width: 4, color: Theme.accent, shine: NSColor(hex: 0xFFC79A), scale: scale, upright: up)
+            c.addPath(CGPath(roundedRect: f, cornerWidth: 6, cornerHeight: 6, transform: nil))
+            c.setFillColor(Theme.accent.cgColor); c.fillPath()
+            (n.idea.text as NSString).draw(with: Renderer.textRect(n, f).insetBy(dx: -1, dy: -2), options: [.usesLineFragmentOrigin, .usesFontLeading],
+                                           attributes: Renderer.attributes(n.idea, n.depth, color: NSColor(hex: 0x171512)))
+        }
+    }
+
     private func drawDrag(_ c: CGContext, _ id: UUID) {
+        if floating { drawFloating(c); return }
         guard let n = layout[id] else { return }
         var ghost = n
         ghost.depth = min(max(n.depth, 1), 2)
@@ -361,7 +461,8 @@ final class Canvas: NSView, NSTextViewDelegate {
         commit()
         window?.makeFirstResponder(self)
         press = .none
-        if let p = pill, p.box.contains(v) { if linking != nil { linking = nil; needsDisplay = true } else { isolate(nil) }; return }
+        if let k = picker.first(where: { $0.box.contains(v) }) { signal = k.signal; return }
+        if let p = pill, p.box.contains(v) { if notice != nil { notice = nil } else if linking != nil { linking = nil; needsDisplay = true } else { isolate(nil) }; return }
         if let from = linking {
             linking = nil
             if let to = node(at: m), to.id != from { link([from], to: to.id) }
@@ -389,12 +490,14 @@ final class Canvas: NSView, NSTextViewDelegate {
             return
         }
         arrow = nil
+        if mods.isEmpty || mods == .option, let j = Renderer.jack(at: m, n, frame(n)) { press = .jack(n.id, j, v); if e.clickCount < 2 { editor.select(n.id); return } }
         if mods == .option { press = .link(n.id, v); return }
         if mods == .command || mods == .shift { editor.toggle(n.id); return }
         // Cliquer dans un choix multiple le garde entier, au cas où on le glisse.
         if editor.others.contains(n.id), e.clickCount == 1 { editor.choose(editor.chosen.filter { $0 != n.id } + [n.id]) }
         else if n.id != editor.selection || e.clickCount == 2 { editor.select(n.id) }
         if e.clickCount == 2, Renderer.gauge(at: m, n, frame(n)) == nil { edit(); return }
+        if e.clickCount == 1, n.idea.canon != nil, Renderer.canonRect(n, frame(n)).insetBy(dx: -2, dy: -2).contains(m) { openCard(n.id); return }
         if e.clickCount == 1, !n.idea.link.isEmpty, Renderer.linkRect(n, frame(n)).contains(m) { follow(link: n.idea.link); return }
         if let g = Renderer.gauge(at: m, n, frame(n)) {
             // Deux clics rapides sur une jauge comptent pour deux crans.
@@ -434,15 +537,25 @@ final class Canvas: NSView, NSTextViewDelegate {
             guard hypot(v.x - from.x, v.y - from.y) > 5, id != editor.map.root.id else { return }
             press = .drag(id)
             editor.map.tops(Set(editor.chosen)).forEach { $0.walk { lifted.insert($0.id) } }
+            grab = toMap(from)
             fallthrough
         case .drag:
             dragPoint = toMap(v)
             drop = layout.drop(at: dragPoint, moving: lifted, twoSided: twoSided)
+            // Lâchée sur une idée, elle s'y range toujours. Loin de tout, ou en pose libre, elle reste où elle est.
+            let over = layout.nodes.contains { !lifted.contains($0.id) && $0.frame.contains(dragPoint) }
+            floating = !over && (loose || e.modifierFlags.contains(.shift) || drop == nil)
+            if floating { drop = nil }
             autoscroll(v)
             needsDisplay = true
         case .link(let id, let from):
             guard linking != nil || hypot(v.x - from.x, v.y - from.y) > 5 else { return }
             linking = id
+            pointer = toMap(v)
+            needsDisplay = true
+        case .jack(let id, let j, let from):
+            guard plugging != nil || hypot(v.x - from.x, v.y - from.y) > 4 else { return }
+            plugging = (id, j)
             pointer = toMap(v)
             needsDisplay = true
         case .lasso(let a):
@@ -468,11 +581,18 @@ final class Canvas: NSView, NSTextViewDelegate {
         NSCursor.arrow.set()
         switch press {
         case .drag:
-            if let drop {
+            if floating {
+                let spots = editor.map.tops(Set(editor.chosen)).compactMap { i in landing(i.id).map { (i.id, $0.1) } }
+                if !spots.isEmpty {
+                    editor.perform(spots.count > 1 ? "Poser les idées" : "Poser l'idée") { m in
+                        for (id, s) in spots { m.root.mutate(id) { $0.spot = s; if $0.side != nil { $0.side = s.left ? -1 : 1 } } }
+                    }
+                }
+            } else if let drop {
                 let ids = editor.map.tops(Set(editor.chosen)).map(\.id)
                 editor.perform(ids.count > 1 ? "Déplacer les branches" : "Déplacer la branche") { m in
                     // Sans repère, chacune va au bout ; avec, elles s'insèrent dans l'ordre juste avant lui.
-                    for id in ids { m.move(id, to: drop.parent, before: drop.before, side: drop.side) }
+                    m.move(ids, to: drop.parent, before: drop.before, side: drop.side)
                 }
             }
         case .node(let id, _): if !editor.others.isEmpty { editor.select(id) }
@@ -480,6 +600,11 @@ final class Canvas: NSView, NSTextViewDelegate {
             if linking != nil {
                 linking = nil
                 if let to = node(at: toMap(convert(e.locationInWindow, from: nil))), to.id != id { link([id], to: to.id) }
+            }
+        case .jack(let id, let j, _):
+            if plugging != nil {
+                plugging = nil
+                if let t = target(toMap(convert(e.locationInWindow, from: nil))), t.node.id != id || t.jack != j { plug(id, j, t.node.id, t.jack) }
             }
         case .lasso:
             if let l = lasso {
@@ -489,13 +614,14 @@ final class Canvas: NSView, NSTextViewDelegate {
         case .grip: editor.endTyping("Redimensionner l'image")
         default: break
         }
-        press = .none; lifted = []; drop = nil; lasso = nil
+        press = .none; lifted = []; drop = nil; lasso = nil; floating = false
         needsDisplay = true
     }
 
     // MARK: flèches et liens
 
     func link(_ from: [UUID], to: UUID) {
+        if patching { for f in from where f != to { plug(f, nil, to, nil) }; return }
         let new = from.filter { f in f != to && !editor.map.arrows.contains { $0.from == f && $0.to == to } }.map { Arrow(from: $0, to: to) }
         guard !new.isEmpty else { return }
         editor.perform("Relier") { $0.arrows += new }
@@ -606,17 +732,35 @@ final class Canvas: NSView, NSTextViewDelegate {
         editor.finishTyping()
         let id = editor.selection
         guard id != focus, let p = editor.map.parent(of: id), let i = p.children.firstIndex(where: { $0.id == id }) else { addChild(); return }
-        add(in: p.id, at: after ? i + 1 : i, side: p.children[i].side)
+        add(in: p.id, at: after ? i + 1 : i, side: p.children[i].side, beside: id)
     }
 
-    private func add(in parent: UUID, at index: Int?, side: Int?) {
+    /// Réunit les idées choisies sous une accolade, et ouvre la saisie du résumé.
+    func summarize() {
+        editor.finishTyping()
+        let ids = editor.chosen
+        guard !ids.contains(where: { $0 == focus || $0 == editor.map.root.id }), let (p, members) = editor.map.gatherable(ids),
+              let last = p.children.first(where: { $0.id == members.last }) else {
+            say("Une accolade réunit des idées voisines, du même parent et du même côté"); return
+        }
+        add(in: p.id, at: nil, side: last.side, gathers: members)
+    }
+
+    private func add(in parent: UUID, at index: Int?, side: Int?, beside: UUID? = nil, gathers: [UUID] = []) {
         editor.finishTyping()
         writing()
-        let idea = Idea()
+        var idea = Idea()
+        idea.gathers = gathers
+        let new = idea
         editor.beginTyping()
         isNew = true
-        editor.type(select: idea.id) { $0.insert(idea, in: parent, at: index, side: side) }
-        startField(idea.id)
+        editor.type(select: new.id) { m in
+            m.insert(new, in: parent, at: index, side: side)
+            // Une sœur écrite à la suite d'une idée réunie rejoint la même accolade.
+            if let beside { m.root.mutate(parent) { p in for k in p.children.indices where p.children[k].gathers.contains(beside) { p.children[k].gathers.append(new.id) } } }
+            m.tidyBraces()
+        }
+        startField(new.id)
     }
 
     func edit() {
@@ -828,7 +972,7 @@ final class Canvas: NSView, NSTextViewDelegate {
             let i = n.idea, e = Item()
             e.setAccessibilityRole(.button)
             e.setAccessibilityParent(self)
-            e.setAccessibilityLabel(i.text + (i.done ? ", fait" : "") + (i.lamp ? ", voyant allumé" : "") + (n.hidden > 0 ? ", \(n.hidden) idées repliées" : ""))
+            e.setAccessibilityLabel(i.text + (i.done ? ", fait" : "") + (i.lamp ? ", voyant allumé" : "") + (Vault.state(i)?.off == true ? ", diverge du canon" : "") + (n.hidden > 0 ? ", \(n.hidden) idées repliées" : ""))
             e.setAccessibilitySelected(editor.chosen.contains(n.id))
             e.setAccessibilityFrame(window?.convertToScreen(convert(toView(n.frame), to: nil)) ?? .zero)
             e.press = { [weak self] in self?.editor.select(n.id) }

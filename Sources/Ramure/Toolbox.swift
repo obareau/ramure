@@ -13,6 +13,9 @@ final class Toolbox: NSView {
 
     static let width: CGFloat = 236
     let editor: Editor
+    /// Vrai : la boîte habille tout le niveau de l'idée choisie, pas elle seule.
+    var whole = false { didSet { if whole, target == .cloud { target = .ink }; if whole != oldValue { rebuild() } } }
+    private var depth: Int { (editor.map.root.path(to: editor.selection)?.count ?? 1) - 1 }
     private var target = Target.ink { didSet { rebuild() } }
     private var cells: [Cell] = [], titles: [(String, CGFloat)] = []
     private var pressed: Int?
@@ -37,11 +40,32 @@ final class Toolbox: NSView {
         editor.perform(name) { m in m.root.mutateAll { i, _ in if ids.contains(i.id) { f(&i) } } }
     }
 
+    /// Change l'habit des idées choisies, ou celui de leur niveau.
+    private func dress(_ name: String, _ f: @escaping (inout Look) -> Void) {
+        guard whole else { all(name) { f(&$0.look) }; return }
+        let d = depth
+        editor.perform(name + " du niveau") { $0.setLevel(d, f) }
+    }
+    /// L'habit de l'idée choisie devient celui de tout son niveau.
+    func spread() {
+        let i = editor.current, l = editor.map.own(i), d = depth
+        guard !l.isEmpty else { NSSound.beep(); return }
+        editor.perform("Donner cet habit au niveau") { m in
+            m.setLevel(d) { $0 = l.over($0) }
+            m.root.mutate(i.id) { $0.look = Look(); $0.style = nil }
+        }
+    }
+    /// Toutes les idées du niveau rentrent dans le rang.
+    func align() {
+        let d = min(depth, 3)
+        editor.perform("Aligner sur le niveau") { m in m.root.mutateAll { i, k in if min(k, 3) == d { i.look = Look(); i.style = nil } } }
+    }
+
     private func paint(_ css: String?) {
         switch target {
-        case .ink: all("Couleur du texte") { $0.look.ink = css }
-        case .fill: all("Couleur du fond") { $0.look.fill = css }
-        case .edge: all("Couleur du câble") { $0.look.edge = css }
+        case .ink: dress("Couleur du texte") { $0.ink = css }
+        case .fill: dress("Couleur du fond") { $0.fill = css }
+        case .edge: dress("Couleur du câble") { $0.edge = css }
         case .cloud: all("Nuage") { $0.cloud = css }
         }
     }
@@ -59,23 +83,32 @@ final class Toolbox: NSView {
     }
 
     func resize(by d: Double) {
+        if whole {
+            let base = Double(Renderer.Style.at(depth).size)
+            dress("Taille du texte") { $0.size = min(48, max(8, ($0.size ?? base) + d)) }
+            return
+        }
         let ids = Set(editor.chosen)
         editor.perform("Taille du texte") { m in
             let styles = m
             m.root.mutateAll { i, depth in
                 guard ids.contains(i.id) else { return }
-                let now = styles.look(of: i).size ?? Double(Renderer.Style.at(depth).size)
+                let now = styles.look(of: i, at: depth).size ?? Double(Renderer.Style.at(depth).size)
                 i.look.size = min(48, max(8, now + d))
             }
         }
     }
     func toggleBold() {
-        let depth = (editor.map.root.path(to: editor.selection)?.count ?? 1) - 1
-        let on = !(editor.map.look(of: editor.current).bold ?? Renderer.Style.at(depth).bold)
-        all("Gras") { $0.look.bold = on }
+        let on = !(shown.bold ?? Renderer.Style.at(depth).bold)
+        dress("Gras") { $0.bold = on }
     }
-    func toggleItalic() { let on = editor.map.look(of: editor.current).italic != true; all("Italique") { $0.look.italic = on } }
-    func clear() { all("Effacer la mise en forme") { $0.look = Look(); $0.style = nil; $0.cloud = nil } }
+    func toggleItalic() { let on = shown.italic != true; dress("Italique") { $0.italic = on } }
+    /// L'habit que la boîte montre : celui de l'idée, ou celui de son niveau.
+    private var shown: Look { whole ? editor.map.level(depth) : editor.map.look(of: editor.current, at: depth) }
+    func clear() {
+        if whole { dress("Effacer l'habit") { $0 = Look() }; return }
+        all("Effacer la mise en forme") { $0.look = Look(); $0.style = nil; $0.cloud = nil }
+    }
 
     func rainbow() {
         editor.perform("Une couleur par branche") { m in
@@ -84,7 +117,7 @@ final class Toolbox: NSView {
     }
 
     func newStyle() {
-        let l = editor.map.look(of: editor.current)
+        let l = editor.map.look(of: editor.current, at: depth)
         guard !l.isEmpty else { NSSound.beep(); return }
         ask("Nommer ce style", "Il reprend l'habit de l'idée choisie. Un nom déjà pris met ce style à jour partout.", editor.current.style ?? "") { [weak self] n in
             guard let self, !n.isEmpty else { return }
@@ -100,7 +133,7 @@ final class Toolbox: NSView {
 
     func rebuild() {
         cells = []; titles = []
-        let i = editor.current, l = editor.map.look(of: i), m: CGFloat = 14, w = Self.width - m * 2
+        let i = editor.current, l = shown, m: CGFloat = 14, w = Self.width - m * 2
         var y: CGFloat = 14
         func title(_ t: String) { titles.append((t, y)); y += 20 }
         func add(_ r: CGRect, _ help: String, _ on: Bool, act: @escaping () -> Void, menu: (() -> Void)? = nil, draw: @escaping (CGRect, Bool) -> Void) {
@@ -114,9 +147,29 @@ final class Toolbox: NSView {
             }
         }
 
+        let here = min(depth, 3), name = MindMap.levelNames[here]
+        title("HABILLER")
+        add(CGRect(x: m, y: y, width: w / 2 - 3, height: 26), "Habiller les idées choisies", !whole, act: { [weak self] in self?.whole = false }, draw: text(editor.chosen.count > 1 ? "\(editor.chosen.count) IDÉES" : "L'IDÉE", size: 9.5))
+        add(CGRect(x: m + w / 2, y: y, width: w / 2 - 3, height: 26), "Habiller tout le niveau : \(name)", whole, act: { [weak self] in self?.whole = true }) { r, on in
+            // Quatre marches ; celle du niveau visé est pleine.
+            let col = on ? NSColor(hex: 0x171512) : Theme.cream
+            for k in 0..<4 {
+                let b = CGRect(x: r.minX + 8 + CGFloat(k) * 5, y: r.minY + 6 + CGFloat(k) * 4, width: 9, height: 2.5)
+                (k == here ? col : col.withAlphaComponent(0.3)).setFill(); b.fill()
+            }
+            text(name.uppercased(), size: 9.5)(CGRect(x: r.minX + 30, y: r.minY, width: r.width - 32, height: r.height), on)
+        }
+        y += 32
+        if whole {
+            add(CGRect(x: m, y: y, width: w / 2 - 3, height: 22), "Donner au niveau l'habit de l'idée choisie", false, act: { [weak self] in self?.spread() }, draw: text("COMME L'IDÉE", size: 9))
+            add(CGRect(x: m + w / 2, y: y, width: w / 2 - 3, height: 22), "Effacer les habits particuliers de ce niveau", false, act: { [weak self] in self?.align() }, draw: text("TOUT ALIGNER", size: 9))
+            y += 28
+        }
+        y += 6
+
         title("ENCRE")
-        let tw = w / 4
-        for t in Target.allCases {
+        let targets = Target.allCases.filter { !whole || $0 != .cloud }, tw = w / CGFloat(targets.count)
+        for t in targets {
             add(CGRect(x: m + CGFloat(t.rawValue) * tw, y: y, width: tw - 3, height: 24), "Colorer : \(t.label.lowercased())", t == target, act: { [weak self] in self?.target = t }, draw: text(t.label, size: 9))
         }
         y += 32
@@ -145,7 +198,7 @@ final class Toolbox: NSView {
         title("FORME")
         let shapes: [(Look.Shape?, String)] = [(nil, "Selon le niveau"), (.bare, "Texte nu"), (.card, "Carte"), (.rect, "Rectangle"), (.capsule, "Capsule"), (.hexagon, "Hexagone")]
         for (k, s) in shapes.enumerated() {
-            add(CGRect(x: m + CGFloat(k) * pot, y: y, width: pot - 4, height: 28), s.1, l.shape == s.0, act: { [weak self] in self?.all("Forme") { $0.look.shape = s.0 } }) { r, on in
+            add(CGRect(x: m + CGFloat(k) * pot, y: y, width: pot - 4, height: 28), s.1, l.shape == s.0, act: { [weak self] in self?.dress("Forme") { $0.shape = s.0 } }) { r, on in
                 let col = on ? NSColor(hex: 0x171512) : Theme.cream
                 col.setStroke(); col.setFill()
                 let b = r.insetBy(dx: 7, dy: 8)
@@ -166,7 +219,6 @@ final class Toolbox: NSView {
 
         title("LETTRE")
         let q = w / 5
-        let depth = (editor.map.root.path(to: i.id)?.count ?? 1) - 1
         let letters: [(String, String, Bool, () -> Void)] = [
             ("A−", "Plus petit", false, { [weak self] in self?.resize(by: -1) }), ("A+", "Plus grand", false, { [weak self] in self?.resize(by: 1) }),
             ("B", "Gras (⌘B)", l.bold ?? Renderer.Style.at(depth).bold, { [weak self] in self?.toggleBold() }), ("I", "Italique", l.italic == true, { [weak self] in self?.toggleItalic() }),
@@ -177,6 +229,8 @@ final class Toolbox: NSView {
         }
         y += 38
 
+        // Tampons et styles nommés n'habillent que des idées.
+        if !whole {
         title("TAMPONS")
         for (k, s) in Stamps.all.enumerated() {
             let r = CGRect(x: m + CGFloat(k % 6) * pot, y: y + CGFloat(k / 6) * 31, width: pot - 4, height: 27), on = i.icons.contains(s.name)
@@ -214,6 +268,7 @@ final class Toolbox: NSView {
         }
         add(CGRect(x: m, y: y, width: w - 3, height: 26), "Garder l'habit de l'idée choisie comme style", false, act: { [weak self] in self?.newStyle() }, draw: text("+ NOUVEAU STYLE", size: 9.5))
         y += 40
+        }
 
         if frame.height != y { setFrameSize(NSSize(width: Self.width, height: y)) }
         removeAllToolTips()

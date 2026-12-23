@@ -4,11 +4,65 @@ import UniformTypeIdentifiers
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let documents = Documents() // le premier créé devient le contrôleur partagé
 
-    func applicationWillFinishLaunching(_ n: Notification) { NSApp.mainMenu = MainMenu.build(self) }
+    private var flash: Flash!, hotKey: HotKey!, taken = false
+    private let flashMenu = NSMenu(title: "Raccourci de la saisie éclair"), flashItem = NSMenuItem(title: "Saisie éclair", action: #selector(showFlash), keyEquivalent: "")
+
+    func applicationWillFinishLaunching(_ n: Notification) {
+        NSApp.mainMenu = MainMenu.build(self)
+        flash = Flash(editors: { [documents] in
+            // De la carte du dessus à celle du dessous, puis celles qu'on ne voit pas.
+            var l = NSApp.orderedDocuments.compactMap { $0 as? MapDocument }
+            for case let d as MapDocument in documents.documents where !l.contains(d) { l.append(d) }
+            return l.map { ($0.editor, ($0.displayName as NSString).pathExtension == "ramure" ? ($0.displayName as NSString).deletingPathExtension : $0.displayName) }
+        }, fresh: { [documents] in _ = try? documents.add($0, changed: true) })
+        hotKey = HotKey { [weak self] in self?.flash.toggle() }
+        if let m = NSApp.mainMenu?.items.first?.submenu {
+            let choice = NSMenuItem(title: flashMenu.title, action: nil, keyEquivalent: "")
+            choice.submenu = flashMenu
+            flashItem.target = self
+            m.insertItem(flashItem, at: 2); m.insertItem(choice, at: 3); m.insertItem(.separator(), at: 4)
+        }
+        setHotKey()
+    }
+
+    @objc func showFlash() { flash.toggle() }
+
+    /// Réglage « eclair » : rang du raccourci choisi, -1 pour aucun.
+    private func setHotKey() {
+        let n = UserDefaults.standard.object(forKey: "eclair") as? Int ?? 0, all = HotKey.combos, c = all.indices.contains(n) ? all[n] : nil
+        taken = !hotKey.set(c)
+        flashItem.keyEquivalent = c?.key ?? ""
+        flashItem.keyEquivalentModifierMask = c?.flags ?? []
+        flashMenu.removeAllItems()
+        for (k, o) in all.enumerated() {
+            let i = flashMenu.addItem(withTitle: o.name + (k == n && taken ? " (déjà pris par une autre app)" : ""), action: #selector(pickHotKey(_:)), keyEquivalent: "")
+            i.tag = k; i.target = self; i.state = k == n ? .on : .off
+        }
+        flashMenu.addItem(.separator())
+        let none = flashMenu.addItem(withTitle: "Aucun", action: #selector(pickHotKey(_:)), keyEquivalent: "")
+        none.tag = -1; none.target = self; none.state = c == nil ? .on : .off
+    }
+    @objc private func pickHotKey(_ s: NSMenuItem) {
+        UserDefaults.standard.set(s.tag, forKey: "eclair")
+        setHotKey()
+        guard taken else { return }
+        let a = NSAlert()
+        a.messageText = "Ce raccourci est déjà pris"
+        a.informativeText = "Une autre app s'en sert. Choisis-en un autre dans le menu Ramure."
+        a.runModal()
+    }
 
     func applicationDidFinishLaunching(_ n: Notification) {
         NSApp.activate(ignoringOtherApps: true)
     }
+
+    @objc func showGuide() {
+        guard let u = Bundle.main.url(forResource: "guide", withExtension: "html", subdirectory: "Guide") else { NSSound.beep(); return }
+        NSWorkspace.shared.open(u)
+    }
+
+    /// Le canon a pu changer pendant qu'on écrivait ailleurs.
+    func applicationDidBecomeActive(_ n: Notification) { Vault.reload() }
 
     /// Au tout premier lancement, la carte de découverte ; ensuite, une carte vierge.
     func applicationOpenUntitledFile(_ app: NSApplication) -> Bool {
@@ -82,13 +136,17 @@ enum MainMenu {
     /// Clic droit sur une flèche.
     static func arrow() -> NSMenu {
         menu("Flèche", [item("Texte…", #selector(W.labelArrow)), item("Inverser", #selector(W.reverseArrow)), item("Double sens", #selector(W.bothArrow)),
-                        sub(colors(#selector(W.colorArrow(_:)))), bar, item("Supprimer la flèche", #selector(W.deleteArrow))])
+                        sub(colors(#selector(W.colorArrow(_:)))), sub(signals("Câble", "Simple flèche", #selector(W.cableKind(_:)))), bar, item("Supprimer la flèche", #selector(W.deleteArrow))])
+    }
+
+    private static func signals(_ t: String, _ none: String, _ a: Selector) -> NSMenu {
+        menu(t, [item(none, a)] + Signal.allCases.map { let i = item($0.label, a); i.representedObject = $0.rawValue; return i })
     }
 
     /// Menu de la loupe : filtre et critères.
     static func search(_ w: MapWindow) -> NSMenu {
         let f = item("N'afficher que les résultats", #selector(W.toggleFilter))
-        let tokens = [("Faites", "#fait"), ("À faire", "#afaire"), ("Voyant allumé", "#voyant"), ("Avec note", "#note"), ("Avec lien", "#lien"), ("Avec image", "#image"), ("Voilées", "#voile"), ("Avec son", "#son"), ("Avec durée", "#durée"), ("Avec tampon", "#tampon")].map { t -> NSMenuItem in
+        let tokens = [("Faites", "#fait"), ("À faire", "#afaire"), ("Voyant allumé", "#voyant"), ("Avec note", "#note"), ("Avec lien", "#lien"), ("Avec image", "#image"), ("Voilées", "#voile"), ("Liées au canon", "#canon"), ("Qui divergent du canon", "#divergence"), ("Modules", "#module"), ("Avec son", "#son"), ("Avec durée", "#durée"), ("Avec tampon", "#tampon")].map { t -> NSMenuItem in
             let i = item(t.0, #selector(W.addToken(_:))); i.representedObject = t.1; return i
         }
         let m = menu("Chercher", [f, bar] + tokens)
@@ -101,7 +159,7 @@ enum MainMenu {
         menu("Idée", [
             item("Ajouter un enfant (Tab)", #selector(W.addChild)), item("Ajouter une sœur (Retour)", #selector(W.addSister)),
             item("Modifier le texte", #selector(W.editIdea), "\r"), item("Dupliquer la branche", #selector(W.duplicateIdea), "d"), bar,
-            item("Relier par une flèche", #selector(W.linkIdeas), "j"), item("Ajouter une image…", #selector(W.insertImage), "i", [.command, .shift]),
+            item("Relier par une flèche", #selector(W.linkIdeas), "j"), item("Réunir sous une accolade", #selector(W.summarize), "j", [.command, .shift]), item("Défaire l'accolade", #selector(W.dropBrace)), item("Ajouter une image…", #selector(W.insertImage), "i", [.command, .shift]),
             item("Retirer l'image", #selector(W.removeImage)), bar,
             item("Ajouter un son…", #selector(W.insertSound), "a", [.command, .shift]), item("Écouter le son (⇧Espace)", #selector(W.playSound)),
             item("Retirer le son", #selector(W.removeSound)), item("Durée prévue…", #selector(W.setTime), "d", [.command, .shift]), bar,
@@ -113,7 +171,7 @@ enum MainMenu {
             item("Monter", #selector(W.moveUp2), arrow(NSUpArrowFunctionKey)), item("Descendre", #selector(W.moveDown2), arrow(NSDownArrowFunctionKey)),
             item("Déplacer vers la gauche", #selector(W.moveLeft2), arrow(NSLeftArrowFunctionKey)),
             item("Déplacer vers la droite", #selector(W.moveRight2), arrow(NSRightArrowFunctionKey)),
-            item("Trier les enfants", #selector(W.sortChildren)), item("Scinder par lignes", #selector(W.splitIdea)), item("Fusionner les idées choisies", #selector(W.joinIdeas)), bar,
+            item("Remettre à sa place", #selector(W.putBack)), item("Trier les enfants", #selector(W.sortChildren)), item("Scinder par lignes", #selector(W.splitIdea)), item("Fusionner les idées choisies", #selector(W.joinIdeas)), bar,
             item("Supprimer", #selector(NSText.delete(_:))),
         ])
     }
@@ -125,7 +183,8 @@ enum MainMenu {
             let i = item($0.0, #selector(W.export(_:))); i.representedObject = $0.1; return i
         })
         let open = item("Ouvrir…", #selector(AppDelegate.openAny), "o"), tour = item("Carte de découverte", #selector(AppDelegate.showTour))
-        open.target = d; tour.target = d
+        let guide = item("Guide de Ramure", #selector(AppDelegate.showGuide), "?")
+        open.target = d; tour.target = d; guide.target = d
         let levels = [1, 2, 3, 0].map { n -> NSMenuItem in
             let i = item(n == 0 ? "Tout déplier" : "Afficher \(n) niveau\(n > 1 ? "x" : "")", #selector(W.showLevels(_:)), "\(n)", n == 0 ? [.command, .option] : .command)
             i.tag = n
@@ -157,17 +216,32 @@ enum MainMenu {
                 item("Texte plus grand", #selector(W.biggerText), "+", [.command, .option]), item("Texte plus petit", #selector(W.smallerText), "-", [.command, .option]), bar,
                 item("Une couleur par branche", #selector(W.colorBranches)), item("Effacer la mise en forme", #selector(W.clearLook)),
             ])),
+            sub(menu("Canon", [
+                item("Lier à une fiche…", #selector(W.linkCanon), "k", [.command, .shift]), item("Reconnaître les noms de la branche", #selector(W.matchCanon)),
+                item("Voir la fiche et ce qui diverge", #selector(W.showCanon), "k", [.command, .option]), item("Délier", #selector(W.unlinkCanon)), bar,
+                item("Dossier du canon…", #selector(W.pickVault)), item("Relire le dossier", #selector(W.rereadCanon)),
+            ])),
+            sub(menu("Patch", [
+                item("Mode patch", #selector(W.togglePatch), "c", [.command, .option]), sub(signals("Prochain câble", "Deviner", #selector(W.setSignal(_:)))), bar,
+                sub(menu("Ajouter un module", Patch.modules.enumerated().map { let i = item($1.name, #selector(W.addModule(_:))); i.tag = $0; return i })),
+                item("Prises du module…", #selector(W.editJacks)), bar, item("Feuille de patch…", #selector(W.patchSheet)),
+            ])),
             sub(menu("Jeu", [
-                item("Voiler", #selector(W.toggleVeil), "e"), item("Lancer le dé, tirer au sort", #selector(W.rollDice), "r"), item("Ajouter une jauge…", #selector(W.addGauge)), bar,
+                item("Écran du MJ", #selector(W.toggleDeck), "r", [.command, .option]), bar,
+                item("Tirer au sort, lancer le dé écrit", #selector(W.rollDice), "r"), item("Pile ou face", #selector(W.flipCoin), "r", [.command, .shift]), item("Lancer des dés…", #selector(W.rollFormula)), bar,
+                item("Entrer en combat", #selector(W.enterCombat)), item("Tour suivant", #selector(W.nextTurn), "t", [.command, .shift]), item("Finir le combat", #selector(W.endCombat)), item("Ajouter une jauge…", #selector(W.addGauge)), bar,
+                item("Voiler", #selector(W.toggleVeil), "e"),
                 item("Vue des joueurs", #selector(W.togglePlayers), "j", [.command, .option]), item("Montrer en grand aux joueurs", #selector(W.showBig), "m", [.command, .shift]),
+                item("Rideau sur l'écran des joueurs", #selector(W.toggleCurtain), "b", [.command, .shift]), item("Montrer les lancers aux joueurs", #selector(W.toggleOpenDice)), bar,
+                item("Ranger le journal dans la carte", #selector(W.keepJournal)),
             ])),
             sub(menu("Affichage", [
                 item("Conducteur", #selector(W.toggleConductor), "p", [.command, .option]), bar,
                 item("Voir toute la carte", #selector(W.fitMap), "0"), item("Agrandir", #selector(W.zoomIn), "+"), item("Réduire", #selector(W.zoomOut), "-"), bar,
                 item("Idée précédente", #selector(W.goBack), "["), item("Idée suivante", #selector(W.goForward), "]"), bar,
-            ] + levels + [bar, item("Branches des deux côtés", #selector(W.toggleSides)), item("Papier de nuit", #selector(W.toggleNight), "n", [.command, .option]), bar,
+            ] + levels + [bar, item("Pose libre", #selector(W.toggleLoose), "l", [.command, .option]), item("Tout remettre en place", #selector(W.putAllBack)), item("Branches des deux côtés", #selector(W.toggleSides)), bar, item("Touches Jeu, Patch et Antenne", #selector(W.toggleExtras)), item("Papier de nuit", #selector(W.toggleNight), "n", [.command, .option]), bar,
                           item("Plein écran", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control])])),
-            sub(window), sub(menu("Aide", [tour])),
+            sub(window), sub(menu("Aide", [guide, tour])),
         ])
     }
 }
@@ -178,11 +252,11 @@ enum Tour {
         Idea("Ramure,\nune idée en appelle une autre", [
             Idea("Écrire", [
                 Idea("Tab : une idée enfant"), Idea("Retour : une idée sœur"),
-                Idea("Taper remplace, F2 modifie", [Idea("Échap abandonne"), Idea("⇧ Retour va à la ligne")]),
+                Idea("⌃⌥I note une idée depuis n'importe quelle app"), Idea("Taper remplace, F2 modifie", [Idea("Échap abandonne"), Idea("⇧ Retour va à la ligne")]),
             ]),
             Idea("Ranger", [
-                Idea("Glisser une idée emporte toute sa branche"), Idea("⌘ + clic en choisit plusieurs, ⇧ + glisser les entoure"),
-                Idea("Espace replie la branche", [Idea("⌘1 ⌘2 ⌘3 règlent la profondeur")]),
+                Idea("Glisser une idée emporte toute sa branche"), Idea("⇧ pendant le glisser : elle reste où tu la poses"), Idea("⌘ + clic en choisit plusieurs, ⇧ + glisser les entoure"),
+                Idea("⇧⌘J réunit les idées choisies sous une accolade"), Idea("Espace replie la branche", [Idea("⌘1 ⌘2 ⌘3 règlent la profondeur")]),
             ]),
             Idea("Marquer", [
                 Idea("Le voyant dit « important »", lamp: true), Idea("Une idée faite se raye", done: true),
@@ -195,7 +269,10 @@ enum Tour {
                 Idea("Dépose un son sur une idée, ⇧Espace l'écoute"), Idea("⇧⌘D donne une durée"), Idea("⌥⌘P déroule la carte au chronomètre"),
             ]),
             Idea("Mener une partie", [
-                Idea("⌘E voile une branche, ⌥⌘J ouvre la vue des joueurs"), Idea("⌘R tire au sort parmi les enfants"), Idea("Un attribut « PV : 7/10 » devient une jauge"),
+                Idea("⌘E voile une branche, ⌥⌘J ouvre la vue des joueurs"), Idea("⌥⌘R ouvre l'écran du MJ : dés, combat, journal"), Idea("⌘R tire au sort parmi les enfants"), Idea("⇧⌘R : pile ou face entre deux idées"), Idea("Un attribut « PV : 7/10 » devient une jauge"),
+            ]),
+            Idea("Brancher, vérifier", [
+                Idea("⌥⌘C passe en mode patch : tire un câble d'une prise à l'autre"), Idea("⇧⌘K lie une idée à une fiche ; un carré rouge dit qu'elle diverge"),
             ]),
             Idea("Se déplacer", [
                 Idea("Deux doigts pour glisser, pincer pour zoomer"), Idea("⌘0 cadre toute la carte"), Idea("⌘F cherche, Retour passe au suivant"),

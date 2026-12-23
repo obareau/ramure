@@ -152,8 +152,8 @@ enum Formats {
             let p = t.components(separatedBy: "\n").map { "<p>\(escape($0))</p>" }.joined()
             return "<richcontent TYPE=\"\(type)\"><html><head/><body>\(p)</body></html></richcontent>\n"
         }
-        func write(_ i: Idea, _ depth: Int) -> String {
-            let pad = String(repeating: "  ", count: depth), l = map.look(of: i)
+        func write(_ i: Idea, _ depth: Int, first: Bool = false, loose: Bool = false) -> String {
+            let pad = String(repeating: "  ", count: depth), l = map.look(of: i, at: depth)
             var a = "ID=\"ID_\(i.id.uuidString)\" TEXT=\"\(escape(i.text))\""
             if depth == 1 { a += " POSITION=\"\(map.twoSided && i.side == -1 ? "left" : "right")\"" }
             if i.folded { a += " FOLDED=\"true\"" }
@@ -169,12 +169,17 @@ enum Formats {
                     + (l.italic.map { " ITALIC=\"\($0)\"" } ?? "") + "/>\n")
             }
             if let c = i.cloud { add("<cloud COLOR=\"\(c.lowercased())\" SHAPE=\"ROUND_RECT\"/>\n") }
+            if first { add("<hook NAME=\"FirstGroupNode\"/>\n") }
+            if !i.gathers.isEmpty { add("<hook NAME=\"SummaryNode\"/>\n") }
+            if loose { add("<attribute NAME=\"accolade\" VALUE=\"\(i.gathers.map { "ID_" + $0.uuidString }.joined(separator: " "))\"/>\n") }
             if i.done { add("<icon BUILTIN=\"button_ok\"/>\n") }
             if i.lamp { add("<icon BUILTIN=\"yes\"/>\n") }
             for n in i.icons { add("<icon BUILTIN=\"\(escape(n))\"/>\n") }
             for t in i.attributes { add("<attribute NAME=\"\(escape(t.name))\" VALUE=\"\(escape(t.value))\"/>\n") }
             // Freeplane ne connaît ni l'un ni l'autre : deux attributs les gardent, et Ramure les relit.
             if i.secret { add("<attribute NAME=\"voile\" VALUE=\"oui\"/>\n") }
+            if let s = i.spot { add("<attribute NAME=\"place\" VALUE=\"\(Int(s.x)) \(Int(s.y)) \(s.left ? "gauche" : "droite")\"/>\n") }
+            if let k = i.canon { add("<attribute NAME=\"canon\" VALUE=\"\(escape(k.path + "#" + k.mark))\"/>\n") }
             if let s = i.seconds { add("<attribute NAME=\"durée\" VALUE=\"\(Clock.text(s))\"/>\n") }
             if let s = i.sound { add("<attribute NAME=\"son\" VALUE=\"\(escape(URL(fileURLWithPath: s.path).absoluteString))\"/>\n") }
             if let p = i.picture, let d = map.images[p.id] {
@@ -186,12 +191,40 @@ enum Formats {
             if !i.note.isEmpty { add(rich("NOTE", i.note)) }
             for r in map.arrows where r.from == i.id {
                 add("<arrowlink DESTINATION=\"ID_\(r.to.uuidString)\" STARTARROW=\"\(r.both ? "DEFAULT" : "NONE")\" ENDARROW=\"DEFAULT\""
-                    + (r.label.isEmpty ? "" : " MIDDLE_LABEL=\"\(escape(r.label))\"") + (r.color.map { " COLOR=\"\($0.lowercased())\"" } ?? "") + "/>\n")
+                    + (r.kind == nil && r.label.isEmpty ? "" : " MIDDLE_LABEL=\"\(escape([r.kind.map { "[\($0.rawValue)]" } ?? "", r.label].filter { !$0.isEmpty }.joined(separator: " ")))\"")
+                    + (r.plug.map { " SOURCE_LABEL=\"\(escape($0))\"" } ?? "") + (r.socket.map { " TARGET_LABEL=\"\(escape($0))\"" } ?? "") + (r.color.map { " COLOR=\"\($0.lowercased())\"" } ?? "") + "/>\n")
             }
-            inside += i.children.map { write($0, depth + 1) }.joined()
+            let firsts = Set(i.children.compactMap(\.gathers.first))
+            let seen = groups(i.children.map { ($0.id, !$0.gathers.isEmpty, firsts.contains($0.id), depth == 0 && map.twoSided ? $0.side ?? 1 : 1) })
+            // Freeplane ne sait pas dire toutes les accolades emboîtées : celles-là gardent leur liste en attribut.
+            inside += i.children.map { write($0, depth + 1, first: firsts.contains($0.id), loose: !$0.gathers.isEmpty && seen[$0.id].map(Set.init) != Set($0.gathers)) }.joined()
             return inside.isEmpty ? "\(pad)<node \(a)/>\n" : "\(pad)<node \(a)>\n\(inside)\(pad)</node>\n"
         }
         return "<map version=\"1.0.1\">\n" + write(map.root, 0) + "</map>\n"
+    }
+
+    /// Les idées réunies par chaque résumé, selon la règle de Freeplane : les sœurs qui précèdent, jusqu'à la marque de début ou au résumé d'avant.
+    static func groups(_ k: [(id: UUID, sum: Bool, first: Bool, side: Int)]) -> [UUID: [UUID]] {
+        guard k.contains(where: \.sum) else { return [:] }
+        var level = [Int](repeating: 0, count: k.count), out: [UUID: [UUID]] = [:]
+        for side in Set(k.map(\.side)) {
+            var now = 1, asItem = true
+            for i in k.indices where k[i].side == side {
+                if !k[i].sum || asItem { now = 0; asItem = false } else { now += 1 }
+                level[i] = now
+            }
+        }
+        for i in k.indices where level[i] > 0 {
+            var got: [UUID] = []
+            for j in (0..<i).reversed() where k[j].side == k[i].side {
+                if level[j] >= level[i] { break }
+                guard level[j] == level[i] - 1 else { continue }
+                got += level[j] == 0 ? [k[j].id] : out[k[j].id] ?? []
+                if k[j].first { break }
+            }
+            out[k[i].id] = got
+        }
+        return out
     }
 
     private static func pixelWidth(_ d: Data) -> Double {
@@ -201,8 +234,8 @@ enum Formats {
 
     /// Page web autonome, images comprises.
     static func html(_ map: MindMap) -> String {
-        func write(_ i: Idea) -> String {
-            let l = map.look(of: i)
+        func write(_ i: Idea, _ depth: Int) -> String {
+            let l = map.look(of: i, at: depth)
             var css = ""
             if let c = l.ink { css += "color:\(escape(c));" }
             if let c = l.fill { css += "background:\(escape(c));padding:1px 6px;border-radius:4px;" }
@@ -223,7 +256,7 @@ enum Formats {
             }
             let note = fullNote(i)
             if !note.isEmpty { o += "<p>" + escape(note).replacingOccurrences(of: "&#10;", with: "<br>") + "</p>" }
-            if !i.children.isEmpty { o += "\n<ul>\n" + i.children.map(write).joined() + "</ul>\n" }
+            if !i.children.isEmpty { o += "\n<ul>\n" + i.children.map { write($0, depth + 1) }.joined() + "</ul>\n" }
             return o + "</li>\n"
         }
         return """
@@ -232,7 +265,7 @@ enum Formats {
         <style>body{background:#F1EBDF;color:#171512;font:14px/1.6 Menlo,monospace;max-width:60em;margin:3em auto;padding:0 1em}
         ul{list-style:none;border-left:2px solid #24211D;padding-left:1.2em;margin:.3em 0}p{margin:.2em 0 .6em;opacity:.75}a{color:#B84E06}.v{color:#F97316}</style></head>
         <body><ul>
-        \(write(map.root))</ul></body></html>
+        \(write(map.root, 0))</ul></body></html>
 
         """
     }
@@ -246,7 +279,7 @@ enum Formats {
         private var title = "", inTitle = false
         private var folder: URL?
         private var ids: [String: UUID] = [:]
-        private var arrows: [(from: UUID, to: String, back: Bool, both: Bool, label: String, color: String?)] = []
+        private var arrows: [(from: UUID, to: String, back: Bool, both: Bool, label: String, color: String?, plug: String?, socket: String?)] = []
         private var images: [String: Data] = [:]
         /// Styles de la carte : la clé du fichier, puis l'habit. Les réglages de base ne sont pas repris.
         private var styles: [(key: String, look: Look)] = []
@@ -261,10 +294,25 @@ enum Formats {
             let tops = t.stack[0].children
             guard !tops.isEmpty else { throw Failure.empty }
             var root = tops.count == 1 ? tops[0] : Idea(t.title.isEmpty ? name : t.title, tops)
+            root.mutateAll { i, _ in i.children = t.braces(i.children) }
             let pictures = t.loadPictures()
             root.mutateAll { i, _ in
                 i.picture = pictures[i.id]
                 i.attributes.removeAll { a in
+                    if a.name == "canon", i.canon == nil, let k = a.value.range(of: ".md#", options: .backwards) {
+                        i.canon = Canon(path: a.value[..<k.lowerBound] + ".md", mark: String(a.value[k.upperBound...])); return true
+                    }
+                    if a.name == "place", i.spot == nil {
+                        let p = a.value.split(separator: " ")
+                        if p.count == 3, let x = Int(p[0]), let y = Int(p[1]), ["gauche", "droite"].contains(p[2]) {
+                            let s = Spot(x: Double(x), y: Double(y), left: p[2] == "gauche")
+                            if s.sane { i.spot = s; return true }
+                        }
+                    }
+                    if a.name == "accolade", !i.gathers.isEmpty {
+                        let ids = a.value.split(separator: " ").compactMap { t.ids[String($0)] }
+                        if !ids.isEmpty { i.gathers = ids; return true }
+                    }
                     if a.name == "voile", a.value == "oui" { i.secret = true; return true }
                     if a.name == "durée", i.seconds == nil, let s = Clock.parse(a.value) { i.seconds = s; return true }
                     if a.name == "son", i.sound == nil, let u = URL(string: a.value), let s = Sounds.load(u) { i.sound = s; return true }
@@ -278,9 +326,16 @@ enum Formats {
             m.images = t.images
             m.styles = t.styles.filter { (!$0.key.contains(".") || t.used.contains($0.key)) && !$0.look.isEmpty }.map { NamedStyle(name: Tree.styleName($0.key), look: $0.look) }
             m.root.mutateAll { i, _ in if let s = i.style, !m.styles.contains(where: { $0.name == s }) { i.style = nil } }
+            t.applyLevels(&m)
             for a in t.arrows {
                 guard let to = t.ids[a.to] else { t.skip("flèches vers une idée absente"); continue }
-                m.arrows.append(Arrow(from: a.back ? to : a.from, to: a.back ? a.from : to, label: a.label, both: a.both, color: a.color))
+                var r = Arrow(from: a.back ? to : a.from, to: a.back ? a.from : to, label: a.label, both: a.both, color: a.color)
+                // « [audio] texte » : un câble de patch écrit par Ramure.
+                if let k = Signal.allCases.first(where: { a.label.hasPrefix("[\($0.rawValue)]") }) {
+                    r.kind = k; r.plug = a.plug; r.socket = a.socket
+                    r.label = String(a.label.dropFirst(k.rawValue.count + 2)).trimmingCharacters(in: .whitespaces)
+                }
+                m.arrows.append(r)
             }
             m.prune()
             return Imported(map: m, ignored: t.ignored)
@@ -289,6 +344,49 @@ enum Formats {
         private static func styleName(_ k: String) -> String {
             ["styles.important": "Important", "styles.topic": "Sujet", "styles.subtopic": "Sous-sujet", "styles.subsubtopic": "Détail"][k]
                 ?? (k.hasPrefix("styles.") ? String(k.dropFirst(7)) : k)
+        }
+
+        private var depths: [Int: Int] = [:], auto: String?
+        /// Les styles par niveau de Freeplane. Les siens vont plus loin que les quatre de Ramure : le surplus est donné aux idées elles-mêmes.
+        func applyLevels(_ m: inout MindMap) {
+            guard let auto, !depths.isEmpty else { return }
+            func look(_ d: Int) -> Look { depths[d].map { styles[$0].look } ?? Look() }
+            var deepest = 0
+            m.root.mutateAll { _, d in deepest = max(deepest, d) }
+            // « HEADINGS » : seules les idées qui ont des enfants sont habillées, donc rien ne vaut pour tout un niveau.
+            let headings = auto == "HEADINGS", tail = deepest <= 3 || (3...deepest).allSatisfy { look($0) == look(3) }
+            let shared = headings ? 0 : tail ? 4 : 3
+            for d in 0..<shared { let l = look(d); if !l.isEmpty { m.setLevel(d) { $0 = l } } }
+            let styled = m
+            m.root.mutateAll { i, d in
+                guard d >= shared, !headings || !i.children.isEmpty, !look(d).isEmpty else { return }
+                i.look = styled.own(i).over(look(d))
+            }
+        }
+
+        private var sums = Set<UUID>(), firsts = Set<UUID>()
+        /// Retrouve les accolades d'une fratrie. Freeplane pose souvent des idées vides et invisibles pour les tenir : elles s'effacent.
+        func braces(_ kids: [Idea]) -> [Idea] {
+            guard kids.contains(where: { sums.contains($0.id) }) else { return kids }
+            var out: [Idea] = [], open = Set<Int>()
+            for k in kids {
+                var k = k
+                let side = k.side ?? 1, sum = sums.contains(k.id)
+                if !sum, firsts.contains(k.id), k.text.isEmpty, k.children.isEmpty { open.insert(side); continue }
+                if !sum, open.remove(side) != nil { firsts.insert(k.id) }
+                if sum, k.text.isEmpty, k.children.count == 1 {
+                    // Le vrai résumé est l'enfant unique du résumé vide.
+                    let old = k.id, s = k.side
+                    k = k.children[0]; k.side = s
+                    sums.insert(k.id)
+                    if firsts.contains(old) { firsts.insert(k.id) }
+                    for (name, id) in ids where id == old { ids[name] = k.id }
+                } else if sum, k.text.isEmpty { k.text = "Résumé" }
+                out.append(k)
+            }
+            let g = Formats.groups(out.map { ($0.id, sums.contains($0.id), firsts.contains($0.id), $0.side ?? 1) })
+            for i in out.indices { out[i].gathers = g[out[i].id] ?? [] }
+            return out
         }
 
         private func skip(_ what: String) { ignored[what, default: 0] += 1 }
@@ -348,7 +446,7 @@ enum Formats {
                 var i = Idea(a["TEXT"] ?? "")
                 i.folded = a["FOLDED"] == "true"
                 i.link = a["LINK"] ?? ""
-                i.side = a["POSITION"] == "left" ? -1 : a["POSITION"] == "right" ? 1 : nil
+                i.side = a["POSITION"].flatMap { $0.hasSuffix("left") ? -1 : $0.hasSuffix("right") ? 1 : nil }
                 i.look = look(a)
                 i.style = a["STYLE_REF"] ?? a["LOCALIZED_STYLE_REF"]
                 if let s = i.style { used.append(s) }
@@ -366,7 +464,10 @@ enum Formats {
                 let key = a["TEXT"] ?? a["LOCALIZED_TEXT"] ?? ""
                 let group = ["styles.root_node", "styles.predefined", "styles.user-defined", "styles.AutomaticLayout"].contains(key)
                 if key.isEmpty || group || key == "default" || key.hasPrefix("defaultstyle.") { styleStack.append(nil) }
-                else if key.hasPrefix("AutomaticLayout.") { styleStack.append(nil) }
+                else if key.hasPrefix("AutomaticLayout.") {
+                    guard let d = key == "AutomaticLayout.level.root" ? 0 : Int(key.replacingOccurrences(of: "AutomaticLayout.level,", with: "")) else { styleStack.append(nil); break }
+                    styles.append((key, look(a))); styleStack.append(styles.count - 1); depths[d] = styles.count - 1
+                }
                 else { styles.append((key, look(a))); styleStack.append(styles.count - 1) }
             case "font":
                 dress {
@@ -391,13 +492,14 @@ enum Formats {
                 func on(_ k: String) -> Bool? { a[k].map { $0.uppercased() != "NONE" } }
                 let start = on("STARTARROW") ?? false, end = on("ENDARROW") ?? true
                 arrows.append((stack[n].id, a["DESTINATION"] ?? "", start && !end, start && end,
-                               a["MIDDLE_LABEL"] ?? a["SOURCE_LABEL"] ?? a["TARGET_LABEL"] ?? "", color(a["COLOR"]).flatMap { $0 == "#000000" ? nil : $0 }))
+                               a["MIDDLE_LABEL"] ?? a["SOURCE_LABEL"] ?? a["TARGET_LABEL"] ?? "", color(a["COLOR"]).flatMap { $0 == "#000000" ? nil : $0 }, a["SOURCE_LABEL"], a["TARGET_LABEL"]))
             case "hook":
                 switch a["NAME"] ?? "" {
                 case "ExternalObject": picture(a["URI"] ?? "", scale: a["SIZE"].flatMap(Double.init))
-                case "SummaryNode": skip("accolades de résumé")
+                case "SummaryNode" where n > 0: sums.insert(stack[n].id)
+                case "FirstGroupNode" where n > 0: firsts.insert(stack[n].id)
                 case "FreeNode": skip("positions libres")
-                case "AutomaticLayout": skip("styles automatiques par niveau")
+                case "AutomaticLayout": auto = a["VALUE"] ?? "ALL"
                 case "NodeConditionalStyles", "MapConditionalStyles": skip("styles conditionnels")
                 case let h where h.contains("TimeManagement"): skip("rappels")
                 case let h where h.lowercased().contains("latex"): skip("équations LaTeX")

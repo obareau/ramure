@@ -4,7 +4,7 @@
 #   bash build_app.sh --install  → copie aussi dans ~/Applications
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-BUILD="$HERE/build"; APP="$BUILD/Ramure.app"; VERSION="1.3.0"
+BUILD="$HERE/build"; APP="$BUILD/Ramure.app"; VERSION="1.9.0"
 mkdir -p "$BUILD"
 
 echo "▸ compilation (arm64 + x86_64)"
@@ -30,6 +30,9 @@ for s in 16 32 128 256 512; do
     sips -z $((s*2)) $((s*2)) "$BUILD/icon.png" --out "$ICONSET/icon_${s}x${s}@2x.png" >/dev/null
 done
 iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
+
+echo "▸ guide"
+python3 "$HERE/scripts/make_guide.py" "$HERE/docs/GUIDE.md" "$APP/Contents/Resources/Guide"
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

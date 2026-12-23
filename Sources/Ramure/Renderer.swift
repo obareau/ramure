@@ -17,11 +17,13 @@ struct Renderer {
     }
 
     /// Où tombe chaque morceau d'une idée, depuis le coin haut gauche de son cadre (sans la bande tramée).
-    struct Parts { var size = CGSize.zero, picture = CGRect.zero, marks = CGPoint.zero, text = CGRect.zero, detail = CGRect.zero, table = CGRect.zero, trail = CGPoint.zero, wave = CGRect.zero, rows: [Row] = [] }
+    struct Parts { var size = CGSize.zero, picture = CGRect.zero, marks = CGPoint.zero, text = CGRect.zero, detail = CGRect.zero, table = CGRect.zero, trail = CGPoint.zero, wave = CGRect.zero, rows: [Row] = [], canon = CGRect.zero, jacks: [Plug] = [] }
     /// Une ligne d'attribut, et sa jauge si sa valeur en est une.
-    struct Row { var text: CGRect, gauge: CGRect? }
+    struct Row { var index: Int, text: CGRect, gauge: CGRect? }
+    /// Une prise : son œillet, et la place de son nom.
+    struct Plug { var jack: Jack, hole: CGPoint, name: CGRect }
     private struct Key: Hashable {
-        var text, detail: String, level: Int, icons: Int, lamp, note, link: Bool, look: Look, picture: Picture?, table: [Attribute], time: Double?, sound: Bool
+        var text, detail: String, level: Int, icons: Int, lamp, note, link: Bool, look: Look, picture: Picture?, table: [Attribute], time: Double?, sound, canon: Bool
     }
     private static var cache: [Key: Parts] = [:]
 
@@ -46,7 +48,7 @@ struct Renderer {
 
     static func parts(_ i: Idea, _ depth: Int) -> Parts {
         let key = Key(text: i.text, detail: i.detail, level: min(depth, 3), icons: i.icons.count, lamp: i.lamp, note: !i.note.isEmpty,
-                      link: !i.link.isEmpty, look: Look(shape: i.look.shape, bold: i.look.bold, italic: i.look.italic, size: i.look.size), picture: i.picture, table: i.attributes, time: i.time, sound: i.sound != nil)
+                      link: !i.link.isEmpty, look: Look(shape: i.look.shape, bold: i.look.bold, italic: i.look.italic, size: i.look.size), picture: i.picture, table: i.attributes, time: i.time, sound: i.sound != nil, canon: i.canon != nil)
         if let p = cache[key] { return p }
         if cache.count > 20000 { cache.removeAll() }
         let st = Style.at(depth)
@@ -62,27 +64,42 @@ struct Renderer {
         if i.text.hasSuffix("\n") { t.height += fontSize(i, depth) * 1.3 }
         let d = measure(i.detail, small: true)
         var a = CGSize.zero, rows: [Row] = []
-        for t in i.attributes {
+        for (k, t) in i.attributes.enumerated() where Patch.side(t) == nil {
             let s = measure(line(t), small: true), g = Gauge(t.value) == nil ? nil : CGRect(x: s.width + 8, y: a.height + s.height / 2 - 4.5, width: 64, height: 9)
-            rows.append(Row(text: CGRect(x: 0, y: a.height, width: s.width, height: s.height), gauge: g))
+            rows.append(Row(index: k, text: CGRect(x: 0, y: a.height, width: s.width, height: s.height), gauge: g))
             a = CGSize(width: max(a.width, s.width + (g == nil ? 0 : 72)), height: a.height + s.height + 2)
         }
+        // Les prises : entrées à gauche, sorties à droite, comme sur une façade.
+        let jacks = Patch.jacks(i), names = jacks.map { measure($0.name, small: true) }, pitch = max(16, (names.map(\.height).max() ?? 0) + 4)
+        func wide(_ out: Bool) -> CGFloat { zip(jacks, names).filter { $0.0.out == out }.map { $0.1.width + 20 }.max() ?? 0 }
+        let bay = CGSize(width: wide(false) + wide(true) + (wide(false) > 0 && wide(true) > 0 ? 16 : 0), height: pitch * CGFloat(max(jacks.filter(\.out).count, jacks.filter { !$0.out }.count)))
         let round: CGFloat = i.look.shape == .capsule || i.look.shape == .hexagon ? 9 : 0
         let boxed = i.look.shape != nil && i.look.shape != .bare || i.look.fill != nil
         let padX = max(st.padX, boxed ? 10 : 0) + round, padY = max(st.padY, boxed ? 6 : 0)
         let lead: CGFloat = (i.lamp ? 17 : 0) + CGFloat(i.icons.count) * 18
-        let trail: CGFloat = (i.note.isEmpty ? 0 : 18) + (i.link.isEmpty ? 0 : 18) + (i.time.map { chipWidth($0) + 5 } ?? 0)
+        let trail: CGFloat = (i.note.isEmpty ? 0 : 18) + (i.link.isEmpty ? 0 : 18) + (i.time.map { chipWidth($0) + 5 } ?? 0) + (i.canon == nil ? 0 : 19)
         let row = max(t.height, lead + trail > 0 ? 16 : 0), pw = CGFloat(i.picture?.width ?? 0), ph = CGFloat(i.picture?.height ?? 0)
-        let inner = max(lead + t.width + trail, d.width, a.width, pw, i.sound == nil ? 0 : 150)
+        let inner = max(lead + t.width + trail, d.width, a.width, bay.width, pw, i.sound == nil ? 0 : 150)
         var p = Parts(), y = padY
         if i.picture != nil { p.picture = CGRect(x: padX + (inner - pw) / 2, y: y, width: pw, height: ph); y += ph + 5 }
         p.marks = CGPoint(x: padX, y: y + row / 2)
         p.text = CGRect(x: padX + lead, y: y + (row - t.height) / 2, width: t.width, height: t.height)
         p.trail = CGPoint(x: padX + lead + t.width + 4, y: y + row / 2)
+        p.canon = CGRect(x: p.trail.x + trail - 17, y: y + row / 2 - 7, width: 14, height: 14)
         y += row
         if i.sound != nil { p.wave = CGRect(x: padX, y: y + 5, width: inner, height: 20); y += 25 }
         if d.height > 0 { p.detail = CGRect(x: padX, y: y + 3, width: d.width, height: d.height); y += d.height + 3 }
         if a.height > 0 { p.table = CGRect(x: padX, y: y + 6, width: a.width, height: a.height); p.rows = rows; y += a.height + 6 }
+        if !jacks.isEmpty {
+            y += 7
+            var n = [false: 0, true: 0]
+            for (j, s) in zip(jacks, names) {
+                let mid = y + (CGFloat(n[j.out]!) + 0.5) * pitch, x = j.out ? padX + inner - 6 : padX + 6
+                n[j.out]! += 1
+                p.jacks.append(Plug(jack: j, hole: CGPoint(x: x, y: mid), name: CGRect(x: j.out ? x - 11 - s.width : x + 11, y: mid - s.height / 2, width: s.width, height: s.height)))
+            }
+            y += bay.height
+        }
         p.size = CGSize(width: inner + padX * 2 + strip(i, depth) * (depth == 0 ? 2 : 1), height: y + padY)
         cache[key] = p
         return p
@@ -111,9 +128,19 @@ struct Renderer {
         let p = parts(n.idea, n.depth), o = shift(n, f)
         for (k, r) in p.rows.enumerated() {
             guard let g = r.gauge?.offsetBy(dx: o.x + p.table.minX, dy: o.y + p.table.minY), g.insetBy(dx: -2, dy: -3).contains(m) else { continue }
-            return (k, m.x < g.midX ? -1 : 1)
+            return (p.rows[k].index, m.x < g.midX ? -1 : 1)
         }
         return nil
+    }
+    static func canonRect(_ n: Placed, _ f: CGRect) -> CGRect { let o = shift(n, f); return parts(n.idea, n.depth).canon.offsetBy(dx: o.x, dy: o.y) }
+    static func hole(_ j: Jack, _ n: Placed, _ f: CGRect) -> CGPoint? {
+        let o = shift(n, f)
+        return parts(n.idea, n.depth).jacks.first { $0.jack == j }.map { CGPoint(x: $0.hole.x + o.x, y: $0.hole.y + o.y) }
+    }
+    /// La prise sous `m`, œillet ou nom.
+    static func jack(at m: CGPoint, _ n: Placed, _ f: CGRect) -> Jack? {
+        let o = shift(n, f), q = CGPoint(x: m.x - o.x, y: m.y - o.y)
+        return parts(n.idea, n.depth).jacks.first { $0.name.union(CGRect(x: $0.hole.x - 8, y: $0.hole.y - 8, width: 16, height: 16)).contains(q) }?.jack
     }
     private static let chipType: [NSAttributedString.Key: Any] = [.font: Theme.mono(9.5, bold: true)]
     private static func chipWidth(_ s: Double) -> CGFloat { ceil((Clock.text(s) as NSString).size(withAttributes: chipType).width) + 9 }
@@ -164,6 +191,8 @@ struct Renderer {
     var lifted: Set<UUID> = []
     var scale: CGFloat = 1
     var clip: CGRect?
+    /// Mode patch : l'arbre s'efface derrière les câbles.
+    var patching = false
 
     init(layout: Layout) {
         self.layout = layout
@@ -178,19 +207,30 @@ struct Renderer {
         var walk = selected
         while let w = walk, let n = layout[w] { lit.insert(w); walk = n.parent }
 
+        let hooks = self.hooks()
         // Les câbles d'abord, le chemin allumé par-dessus les autres.
         for pass in [false, true] {
             for n in layout.nodes where lit.contains(n.id) == pass {
                 guard let pid = n.parent, let p = layout[pid] else { continue }
-                var root = p
-                root.side = n.side
-                let a = root.out(frame(p)), b = n.into(frame(n))
+                if let h = hooks[n.id] {
+                    let b = n.into(frame(n))
+                    if let clip, !h.rect.union(CGRect(x: b.x, y: b.y, width: 1, height: 1)).insetBy(dx: -30, dy: -30).intersects(clip) { continue }
+                    c.saveGState()
+                    c.setAlpha(alpha(n) * (patching ? 0.28 : 1))
+                    let on = pass && !patching, w: CGFloat = n.depth == 1 ? 3.6 : 2.2
+                    let col = on ? Theme.accent : cableColor(n), shine = on ? NSColor(hex: 0xFFC79A) : n.edge == nil ? palette.shine : NSColor(white: 1, alpha: 0.45)
+                    Self.cable(c, from: h.tip, to: b, width: w, color: col, shine: shine, scale: scale)
+                    Self.brace(c, h, width: w, color: col, shine: shine, scale: scale)
+                    c.restoreGState()
+                    continue
+                }
+                let (a, b, upright) = Self.ends(p, frame(p), n, frame(n))
                 if let clip, !CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
                     .insetBy(dx: -30, dy: -30).intersects(clip) { continue }
                 c.saveGState()
-                c.setAlpha(alpha(n))
+                c.setAlpha(alpha(n) * (patching ? 0.28 : 1))
                 Self.cable(c, from: a, to: b, width: n.depth == 1 ? 5 : n.depth == 2 ? 3.2 : 1.8,
-                           color: pass ? Theme.accent : cableColor(n), shine: pass ? NSColor(hex: 0xFFC79A) : n.edge == nil ? palette.shine : NSColor(white: 1, alpha: 0.45), scale: scale)
+                           color: pass && !patching ? Theme.accent : cableColor(n), shine: pass && !patching ? NSColor(hex: 0xFFC79A) : n.edge == nil ? palette.shine : NSColor(white: 1, alpha: 0.45), scale: scale, upright: upright)
                 c.restoreGState()
             }
         }
@@ -203,6 +243,62 @@ struct Renderer {
             c.restoreGState()
         }
         for a in arrows { draw(a, c) }
+    }
+
+    /// D'où part et où arrive le câble. Une idée posée juste au-dessus ou au-dessous de son parent se branche par le haut ou le bas.
+    static func ends(_ p: Placed, _ pf: CGRect, _ n: Placed, _ nf: CGRect) -> (CGPoint, CGPoint, Bool) {
+        var q = p
+        q.side = n.side
+        let a = q.out(pf), b = n.into(nf)
+        guard n.idea.spot != nil, (b.x - a.x) * n.side < 12, nf.minY > pf.maxY || nf.maxY < pf.minY else { return (a, b, false) }
+        let below = nf.midY > pf.midY
+        return (CGPoint(x: pf.midX, y: below ? pf.maxY : pf.minY), CGPoint(x: nf.midX, y: below ? nf.minY : nf.maxY), true)
+    }
+
+    // MARK: accolades
+
+    /// L'accolade telle qu'elle est à l'écran : ce qu'elle réunit, son côté, et sa pointe tournée vers le résumé.
+    struct Hook { var rect: CGRect, side: CGFloat, tip: CGPoint }
+
+    func hooks() -> [UUID: Hook] {
+        guard !layout.braces.isEmpty else { return [:] }
+        // Les enfants suivent toujours leur parent : à rebours, chaque branche est complète avant de compter.
+        var area: [UUID: CGRect] = [:]
+        for n in layout.nodes.reversed() {
+            var r = area[n.id].map { $0.union(frame(n)) } ?? frame(n)
+            if n.idea.cloud != nil { r = r.insetBy(dx: -Layout.cloudPad, dy: 0) }
+            area[n.id] = r
+            // Un résumé ne pousse pas l'accolade de ses propres idées : il compte pour leur parent, pas pour elles.
+            if let p = n.parent { area[p] = area[p].map { $0.union(r) } ?? r }
+        }
+        var out: [UUID: Hook] = [:]
+        for (id, b) in layout.braces {
+            guard let n = layout[id] else { continue }
+            let r = b.inside.reduce(CGRect.null) { $0.union(area[$1] ?? .null) }
+            guard !r.isNull else { continue }
+            let play = min(12, r.height / 2), y = min(max(frame(n).midY, r.minY + play), r.maxY - play)
+            out[id] = Hook(rect: r, side: b.side, tip: CGPoint(x: (b.side > 0 ? r.maxX : r.minX) + b.side * 22, y: y))
+        }
+        return out
+    }
+
+    static func brace(_ c: CGContext, _ h: Hook, width: CGFloat, color: NSColor, shine: NSColor, scale: CGFloat) {
+        let edge = h.side > 0 ? h.rect.maxX : h.rect.minX, near = edge + h.side * 6, spine = edge + h.side * 14
+        let top = h.rect.minY, low = h.rect.maxY, r = min(8, (h.tip.y - top) / 2, (low - h.tip.y) / 2)
+        func stroke(_ off: CGFloat, _ w: CGFloat, _ col: NSColor) {
+            func at(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x, y: y + off) }
+            c.move(to: at(near, top)); c.addQuadCurve(to: at(spine, top + r), control: at(spine, top))
+            c.addLine(to: at(spine, h.tip.y - r)); c.addQuadCurve(to: at(h.tip.x, h.tip.y), control: at(spine, h.tip.y))
+            c.addQuadCurve(to: at(spine, h.tip.y + r), control: at(spine, h.tip.y))
+            c.addLine(to: at(spine, low - r)); c.addQuadCurve(to: at(near, low), control: at(spine, low))
+            c.setLineWidth(w); c.setStrokeColor(col.cgColor); c.strokePath()
+        }
+        c.saveGState()
+        c.setLineCap(.round); c.setLineJoin(.round); c.setLineDash(phase: 0, lengths: [])
+        if width > 2, scale > 0.35 { stroke(width * 0.7, width, NSColor(white: 0, alpha: 0.13)) }
+        stroke(0, max(width, 0.8 / scale), color)
+        if width > 2, scale > 0.35 { stroke(-width * 0.18, width * 0.2, shine) }
+        c.restoreGState()
     }
 
     private func cableColor(_ n: Placed) -> NSColor { n.edge.flatMap { NSColor(css: $0) } ?? palette.cable }
@@ -260,8 +356,41 @@ struct Renderer {
 
     func curve(_ a: Arrow) -> Curve? {
         let f = layout.cover[a.from] ?? a.from, t = layout.cover[a.to] ?? a.to
+        if a.kind != nil {
+            // Un module peut se brancher sur lui-même ; deux bouts cachés dans la même branche repliée, non.
+            guard f != t || (f == a.from && t == a.to), let p = layout[f], let q = layout[t] else { return nil }
+            func end(_ n: Placed, _ id: UUID, _ name: String?, _ out: Bool) -> CGPoint {
+                let r = frame(n)
+                return (n.id == id ? name.flatMap { Self.hole(Jack(name: $0, out: out), n, r) } : nil) ?? CGPoint(x: r.midX, y: r.maxY)
+            }
+            return Self.hang(end(p, a.from, a.plug, true), end(q, a.to, a.socket, false))
+        }
         guard f != t, let p = layout[f], let q = layout[t] else { return nil }
         return Self.curve(frame(p), frame(q))
+    }
+
+    /// Un câble de patch pend sous son poids.
+    static func hang(_ a: CGPoint, _ b: CGPoint) -> Curve {
+        let d = hypot(b.x - a.x, b.y - a.y)
+        return Curve(a: a, k: CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 + min(190, 30 + d * 0.36)), b: b)
+    }
+
+    static func patch(_ v: Curve, _ c: CGContext, color: NSColor, on: Bool, scale: CGFloat) {
+        func line(_ w: CGFloat, _ col: NSColor, _ off: CGFloat = 0) {
+            c.move(to: CGPoint(x: v.a.x, y: v.a.y + off)); c.addQuadCurve(to: CGPoint(x: v.b.x, y: v.b.y + off), control: CGPoint(x: v.k.x, y: v.k.y + off))
+            c.setLineWidth(w); c.setStrokeColor(col.cgColor); c.strokePath()
+        }
+        c.setLineCap(.round); c.setLineDash(phase: 0, lengths: [])
+        if on { line(max(9, 5 / scale), Theme.accent.withAlphaComponent(0.55)) }
+        if scale > 0.35 { line(4, NSColor(white: 0, alpha: 0.18), 4) }
+        line(4.6, NSColor(hex: 0x171512))
+        line(3.2, color)
+        if scale > 0.35 { line(0.8, NSColor(white: 1, alpha: 0.5), -0.8) }
+        for p in [v.a, v.b] {
+            for (r, col) in [(5.6, NSColor(hex: 0x171512)), (4.2, color), (1.6, NSColor(hex: 0xF3EEE3))] as [(CGFloat, NSColor)] {
+                c.setFillColor(col.cgColor); c.fillEllipse(in: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2))
+            }
+        }
     }
 
     static func stroke(_ v: Curve, _ c: CGContext, color: NSColor, width: CGFloat, both: Bool, dashed: Bool) {
@@ -284,13 +413,17 @@ struct Renderer {
         let on = a.id == arrow, touches = selected == a.from || selected == a.to
         let own = a.color.flatMap { NSColor(css: $0) } ?? palette.ink
         c.saveGState()
-        if let hits, !hits.contains(a.from), !hits.contains(a.to) { c.setAlpha(0.2) }
-        Self.stroke(v, c, color: on ? Theme.accent : own.withAlphaComponent(touches ? 1 : 0.65), width: on || touches ? 2.2 : 1.5, both: a.both, dashed: true)
-        if !a.label.isEmpty, scale > 0.3 {
+        let dim = hits.map { !$0.contains(a.from) && !$0.contains(a.to) } ?? false
+        c.setAlpha(dim ? 0.2 : patching && a.kind == nil ? 0.3 : 1)
+        if let k = a.kind { Self.patch(v, c, color: a.color.flatMap { NSColor(css: $0) } ?? NSColor(css: k.css)!, on: on, scale: scale) }
+        else { Self.stroke(v, c, color: on ? Theme.accent : own.withAlphaComponent(touches ? 1 : 0.65), width: on || touches ? 2.2 : 1.5, both: a.both, dashed: true) }
+        // En mode patch, chaque câble dit ce qu'il porte : la couleur ne suffit pas.
+        let label = [patching || on ? a.kind?.label ?? "" : "", a.label].filter { !$0.isEmpty }.joined(separator: " ")
+        if !label.isEmpty, scale > 0.3 {
             let at: [NSAttributedString.Key: Any] = [.font: Theme.mono(10.5, bold: on), .foregroundColor: on ? Theme.accent : palette.ink]
-            let m = v.at(0.5), s = (a.label as NSString).size(withAttributes: at), r = CGRect(x: m.x - s.width / 2 - 5, y: m.y - s.height / 2 - 2, width: s.width + 10, height: s.height + 4)
+            let m = v.at(0.5), s = (label as NSString).size(withAttributes: at), r = CGRect(x: m.x - s.width / 2 - 5, y: m.y - s.height / 2 - 2, width: s.width + 10, height: s.height + 4)
             c.addPath(CGPath(roundedRect: r, cornerWidth: 4, cornerHeight: 4, transform: nil)); c.setFillColor(palette.paper.cgColor); c.fillPath()
-            (a.label as NSString).draw(at: CGPoint(x: r.minX + 5, y: r.minY + 2), withAttributes: at)
+            (label as NSString).draw(at: CGPoint(x: r.minX + 5, y: r.minY + 2), withAttributes: at)
         }
         c.restoreGState()
     }
@@ -303,13 +436,14 @@ struct Renderer {
     }
 
     /// Un câble souple : il part et arrive à l'horizontale ; les gros pendent un peu selon leur longueur.
-    static func cable(_ c: CGContext, from a: CGPoint, to b: CGPoint, width: CGFloat, color: NSColor, shine: NSColor, scale: CGFloat) {
-        let dx = (b.x - a.x) * 0.55, sag = width > 2 ? min(16, hypot(b.x - a.x, b.y - a.y) * 0.05) : 0
+    static func cable(_ c: CGContext, from a: CGPoint, to b: CGPoint, width: CGFloat, color: NSColor, shine: NSColor, scale: CGFloat, upright: Bool = false) {
+        let dy = upright ? (b.y - a.y) * 0.55 : 0
+        let dx = upright ? 0 : (b.x - a.x) * 0.55, sag = width > 2 && !upright ? min(16, hypot(b.x - a.x, b.y - a.y) * 0.05) : 0
         func path(_ off: CGFloat) -> CGPath {
             let p = CGMutablePath()
             p.move(to: CGPoint(x: a.x, y: a.y + off))
-            p.addCurve(to: CGPoint(x: b.x, y: b.y + off), control1: CGPoint(x: a.x + dx, y: a.y + sag + off),
-                       control2: CGPoint(x: b.x - dx, y: b.y + sag + off))
+            p.addCurve(to: CGPoint(x: b.x, y: b.y + off), control1: CGPoint(x: a.x + dx, y: a.y + dy + sag + off),
+                       control2: CGPoint(x: b.x - dx, y: b.y - dy + sag + off))
             return p
         }
         c.setLineCap(.butt)
@@ -344,7 +478,12 @@ struct Renderer {
         // Prise jack, là où le câble arrive.
         if n.depth > 0, ground != nil, n.depth < 3 {
             let j = n.into(f), w: CGFloat = n.depth == 1 ? 11 : 7, h: CGFloat = n.depth == 1 ? 10 : 7
-            fill(CGPath(rect: CGRect(x: n.side > 0 ? j.x - w : j.x, y: j.y - h / 2, width: w, height: h), transform: nil), lit ? Theme.accent : cableColor(n))
+            var plug = CGRect(x: n.side > 0 ? j.x - w : j.x, y: j.y - h / 2, width: w, height: h)
+            if n.idea.spot != nil, layout.braces[n.id] == nil, let p = n.parent.flatMap({ layout[$0] }) {
+                let (_, b, upright) = Self.ends(p, frame(p), n, f)
+                if upright { plug = CGRect(x: b.x - h / 2, y: b.y < f.midY ? b.y - w : b.y, width: h, height: w) }
+            }
+            fill(CGPath(rect: plug, transform: nil), lit ? Theme.accent : cableColor(n))
         }
         if let ground {
             let heavy = i.look.shape == nil && n.depth < 2
@@ -392,10 +531,11 @@ struct Renderer {
         }
         if n.id != editing { write(Self.placeholder(i), t, small: false, i.text.isEmpty ? ink.withAlphaComponent(0.4) : ink) }
         write(i.detail, parts.detail.offsetBy(dx: o.x, dy: o.y), small: true, full.withAlphaComponent(0.72))
-        if !i.attributes.isEmpty {
+        if !parts.rows.isEmpty {
             let r = parts.table.offsetBy(dx: o.x, dy: o.y)
             fill(CGPath(rect: CGRect(x: r.minX, y: r.minY - 3, width: r.width, height: 0.8), transform: nil), full.withAlphaComponent(0.35))
-            for (t, row) in zip(i.attributes, parts.rows) {
+            for row in parts.rows {
+                let t = i.attributes[row.index]
                 write(Self.line(t), row.text.offsetBy(dx: r.minX, dy: r.minY), small: true, full.withAlphaComponent(0.72))
                 guard let g = row.gauge?.offsetBy(dx: r.minX, dy: r.minY), let v = Gauge(t.value) else { continue }
                 c.setLineWidth(0.8); c.setStrokeColor(full.withAlphaComponent(0.55).cgColor)
@@ -409,6 +549,17 @@ struct Renderer {
                 }
             }
         }
+        if !parts.jacks.isEmpty {
+            for p in parts.jacks {
+                write(p.jack.name, p.name.offsetBy(dx: o.x, dy: o.y), small: true, full.withAlphaComponent(0.8))
+                let h = CGPoint(x: p.hole.x + o.x, y: p.hole.y + o.y)
+                // Entrée : écrou clair. Sortie : écrou plein, cerclé, comme les sorties inversées d'une façade.
+                func disc(_ r: CGFloat, _ col: NSColor) { fill(CGPath(ellipseIn: CGRect(x: h.x - r, y: h.y - r, width: r * 2, height: r * 2), transform: nil), col) }
+                disc(6, p.jack.out ? full : full.withAlphaComponent(0.35))
+                disc(4.4, NSColor(hex: 0x8D857A)); disc(2.6, NSColor(hex: 0x0E0E0D))
+            }
+        }
+        if let s = Vault.state(i), scale > 0.3 { Vault.draw(s, c, Self.canonRect(n, f), ink: full) }
         var x = o.x + parts.marks.x
         let my = o.y + parts.marks.y
         if i.lamp {

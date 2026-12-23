@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 
 /// Vérifie modèle, disposition et formats sans ouvrir de fenêtre : `Ramure --selftest`.
 enum SelfTest {
@@ -20,6 +21,21 @@ enum SelfTest {
     /// Image du README : la carte de découverte.
     static func tour(_ to: String) -> Int32 {
         do { try MapWindow.write(MindMap(root: Tour.map), ext: "png", night: false, to: URL(fileURLWithPath: to)); return 0 } catch { print(error); return 1 }
+    }
+
+    static func canon(_ folder: String, _ map: String) -> Int32 {
+        let t = Date()
+        guard let l = Library.scan(URL(fileURLWithPath: folder)), let d = try? Data(contentsOf: URL(fileURLWithPath: map)), let m = try? JSONDecoder().decode(MindMap.self, from: d) else { print("✗ illisible"); return 2 }
+        print(String(format: "%d fiches lues en %.0f ms", l.cards.count, Date().timeIntervalSince(t) * 1000))
+        var bad = 0
+        m.root.walk { i in
+            guard let s = l.state(i) else { return }
+            if s.off { bad += 1 }
+            let what: String
+            switch s { case .ok, .unknown: what = "conforme"; case .draft(let t): what = "statut « \(t) »"; case .changed: what = "fiche modifiée"; case .missing: what = "fiche introuvable"; case .clash(let k): what = k.joined(separator: " ; ") }
+            print((s.off ? "≠ " : "✓ ") + i.text.replacingOccurrences(of: "\n", with: " ") + " — " + what)
+        }
+        return bad == 0 ? 0 : 1
     }
 
     static func run() -> Int32 {
@@ -115,6 +131,13 @@ enum SelfTest {
         extras(check)
         gestures(check)
         game(check)
+        placing(check)
+        bracing(check)
+        leveling(check)
+        flashing(check)
+        master(check)
+        lore(check)
+        patch(check)
 
         onAir(check)
 
@@ -145,7 +168,7 @@ enum SelfTest {
         m.root.mutate(a1) { $0.picture = got.picture; $0.link = "#" + b1.uuidString }
         m.root.mutate(b) { $0.style = "Alerte"; $0.look.bold = false }
         m.arrows = [Arrow(from: a1, to: b1, label: "va vers", color: "#7A5AA0"), Arrow(from: a2, to: b, both: true)]
-        check(m.look(of: m.root.find(b)!) == Look(ink: "#D64533", bold: false), "style : l'idée garde le dernier mot sur son style")
+        check(m.look(of: m.root.find(b)!, at: 1) == Look(ink: "#D64533", bold: false), "style : l'idée garde le dernier mot sur son style")
 
         let l = Layout(m, size: Renderer.size)
         check(l[a1]?.edge == "#5E8C4A" && l[b1]?.edge == nil, "câble : la couleur descend dans la branche, pas chez les voisines")
@@ -199,7 +222,7 @@ enum SelfTest {
         let s = try? Formats.read(Data(styled.utf8), ext: "mm", name: "x")
         check(s?.map.styles == [NamedStyle(name: "Important", look: Look(ink: "#FF0000", bold: true)), NamedStyle(name: "Mien", look: Look(fill: "#00FF00", edge: "#0000FF", shape: .capsule))]
               && s?.map.root.children.map(\.style) == ["Mien", "Important", nil, nil] && s?.map.root.children[0].look.ink == nil && s?.map.root.lamp == false, "Freeplane : styles nommés repris, réglages de base ignorés")
-        check(s?.ignored == ["formules (gardées en texte)": 1, "accolades de résumé": 1], "Freeplane : le reste est nommé, pas passé sous silence")
+        check(s?.ignored == ["formules (gardées en texte)": 1], "Freeplane : le reste est nommé, pas passé sous silence")
 
         let again = try? JSONDecoder().decode(MindMap.self, from: JSONEncoder().encode(m))
         check(again == m, ".ramure : tout le nouveau revient à l'identique")
@@ -288,6 +311,409 @@ enum SelfTest {
     }
 
     /// Durées, sons, conducteur. Le son d'essai est lu à volume nul.
+    private static func flashing(_ check: (Bool, String) -> Void) {
+        var m = MindMap(root: Idea("centre", [Idea("a"), Idea("b")]))
+        m.capture(Idea("un"))
+        let box = m.inboxID
+        m.root.mutate(box!) { $0.folded = true }
+        m.capture(Idea("deux"))
+        check(m.root.children.count == 3 && m.inboxID == box && m.root.find(box!)?.children.map(\.text) == ["un", "deux"] && m.root.find(box!)?.folded == true, "saisie éclair : une seule branche « À ranger », qui reste repliée")
+
+        _ = NSApplication.shared
+        let one = Editor(), two = Editor(), u = UndoManager()
+        one.undo = u
+        one.load(MindMap(root: Idea("centre", [Idea("a"), Idea("b")])))
+        two.load(MindMap(root: Idea("autre")))
+        one.select(one.map.root.children[0].id)
+        let base = one.map
+        var open = [(one, "Une"), (two, "Deux")], made: MindMap?
+        let f = Flash(editors: { open }, fresh: { made = $0 })
+        f.aim()
+        check(f.slots.map(\.branch) == ["À ranger", "sous « a »", "À ranger"] && f.slots.map(\.map) == ["Une", "Une", "Deux"], "saisie éclair : À ranger, l'idée choisie, puis les autres cartes")
+        f.write("  \n ")
+        check(!f.send() && one.map == base, "saisie éclair : rien d'écrit, rien de rangé")
+        f.write("idée un"); f.send()
+        check(one.map.root.children.last?.children.map(\.text) == ["idée un"] && one.selection == base.root.children[0].id, "saisie éclair : rangée sans toucher au choix en cours")
+        u.undo()
+        check(one.map == base, "saisie éclair : ⌘Z la retire")
+        f.next(); f.write("https://exemple.fr/page"); f.send()
+        let k = one.map.root.children[0].children.first
+        check(k?.link == "https://exemple.fr/page" && k?.text == "exemple.fr/page", "saisie éclair : une adresse devient un lien, sous l'idée choisie")
+        f.next(); f.write("ailleurs"); f.send()
+        check(two.map.root.children.first?.children.first?.text == "ailleurs", "saisie éclair : Tab change de carte")
+        func key(_ s: String, _ code: UInt16, _ m: NSEvent.ModifierFlags = []) {
+            f.field.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: m, timestamp: 0, windowNumber: 0, context: nil, characters: s, charactersIgnoringModifiers: s, isARepeat: false, keyCode: code)!)
+        }
+        f.aim(); f.write("au clavier"); key("\t", 48); key("\t", 48); key("\u{1B}", 53)
+        key("\r", 36, .shift)
+        let kept = f.field.string == "au clavier\n" && f.at == 2
+        key("\r", 36)
+        check(kept && f.field.string.isEmpty && two.map.root.children.first?.children.last?.text == "au clavier", "saisie éclair : vraies touches Tab, Échap qui garde le texte, Retour qui range")
+        open = []; f.aim(); f.write("seule"); f.send()
+        check(made?.root.text == "En vrac" && made?.root.children.first?.children.first?.text == "seule", "saisie éclair : sans carte ouverte, une carte neuve")
+
+        // Le raccourci : pris pour de vrai, puis déclenché par un évènement comme celui du système.
+        var hits = 0
+        let h = HotKey { hits += 1 }
+        let ok = h.set(HotKey.combos[0])
+        func press(_ sign: OSType) {
+            var e: EventRef?, id = EventHotKeyID(signature: sign, id: 1)
+            CreateEvent(nil, OSType(kEventClassKeyboard), UInt32(kEventHotKeyPressed), 0, 0, &e)
+            SetEventParameter(e, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), MemoryLayout<EventHotKeyID>.size, &id)
+            SendEventToEventTarget(e, GetApplicationEventTarget())
+            ReleaseEvent(e)
+        }
+        press(HotKey.signature); press(0x41414141)
+        h.set(nil)
+        check(ok && hits == 1, "saisie éclair : le raccourci répond, et lui seul")
+    }
+
+    private static func leveling(_ check: (Bool, String) -> Void) {
+        var m = MindMap(root: Idea("centre", [Idea("a", [Idea("a1", [Idea("a2", [Idea("a3", [Idea("a4")])])])]), Idea("b", [Idea("b1")])]))
+        func id(_ m: MindMap, _ t: String) -> UUID { var r: UUID?; m.root.walk { if $0.text == t { r = $0.id } }; return r! }
+        func look(_ m: MindMap, _ t: String) -> Look { Layout(m, size: Renderer.size)[id(m, t)]!.idea.look }
+        m.styles = [NamedStyle(name: "S", look: Look(fill: "#00FF00"))]
+        m.setLevel(1) { $0 = Look(ink: "#FF0000", fill: "#0000FF", size: 23) }
+        m.setLevel(5) { $0.italic = true }
+        m.root.mutate(id(m, "a")) { $0.look.ink = "#111111" }
+        m.root.mutate(id(m, "b")) { $0.style = "S" }
+        check(look(m, "a") == Look(ink: "#111111", fill: "#0000FF", size: 23) && look(m, "b") == Look(ink: "#FF0000", fill: "#00FF00", size: 23), "niveau : l'idée passe avant son style, son style avant le niveau")
+        check(look(m, "a1").isEmpty && look(m, "a2").italic == true && look(m, "a4").italic == true, "niveau : les détails valent pour tout ce qui est plus profond")
+        var n = m
+        n.promote(id(n, "b1"))
+        check(look(n, "b1") == Look(ink: "#FF0000", fill: "#0000FF", size: 23), "niveau : une idée qui change de niveau change d'habit")
+        let l = Layout(m, size: Renderer.size)
+        check(l.nodes.indices.allSatisfy { i in l.nodes.indices.allSatisfy { j in j <= i || !l.nodes[i].frame.intersects(l.nodes[j].frame) } } && l[id(m, "b")]!.frame.height > Layout(MindMap(root: Idea("c", [Idea("b")])), size: Renderer.size).nodes[1].frame.height, "niveau : la place suit la taille des lettres")
+        check((try? JSONDecoder().decode(MindMap.self, from: JSONEncoder().encode(m))) == m, "niveau : gardé dans .ramure")
+        let mm = try? Formats.read(Data(Formats.freeplane(m).utf8), ext: "mm", name: "x").map
+        check(mm.map { b in ["a", "b", "a1", "a4"].allSatisfy { look(b, $0) == look(m, $0) } } == true, "niveau : même allure après un aller-retour .mm")
+        m.setLevel(1) { $0 = Look() }; m.setLevel(3) { $0 = Look() }
+        check(m.levels.isEmpty, "niveau : effacé sans laisser de trace")
+
+        func fp(_ value: String, _ deep: String) -> MindMap? {
+            let s = "<map version=\"freeplane 1.12.1\"><node TEXT=\"r\"><hook NAME=\"MapStyle\"><map_styles><stylenode LOCALIZED_TEXT=\"styles.root_node\"><stylenode LOCALIZED_TEXT=\"styles.AutomaticLayout\"><stylenode LOCALIZED_TEXT=\"AutomaticLayout.level.root\" COLOR=\"#ff0000\"><font SIZE=\"18\"/></stylenode><stylenode LOCALIZED_TEXT=\"AutomaticLayout.level,1\" COLOR=\"#0033ff\"/><stylenode LOCALIZED_TEXT=\"AutomaticLayout.level,3\" COLOR=\"#990000\"/><stylenode LOCALIZED_TEXT=\"AutomaticLayout.level,4\" COLOR=\"\(deep)\"/></stylenode></stylenode></map_styles></hook><hook NAME=\"AutomaticLayout\" VALUE=\"\(value)\"/><node TEXT=\"p\"><node TEXT=\"q\"><node TEXT=\"s\"><node TEXT=\"t\"/></node></node></node><node TEXT=\"u\"/></node></map>"
+            let got = try? Formats.read(Data(s.utf8), ext: "mm", name: "x")
+            return got?.ignored.isEmpty == true ? got?.map : nil
+        }
+        let same = fp("ALL", "#990000"), apart = fp("ALL", "#00aa00"), heads = fp("HEADINGS", "#990000")
+        check(same?.levels.map(\.ink) == ["#FF0000", "#0033FF", nil, "#990000"] && same?.root.look.isEmpty == true && same?.styles.isEmpty == true, "niveau : lu dans un fichier Freeplane")
+        check(apart.map { look($0, "s").ink == "#990000" && look($0, "t").ink == "#00AA00" && $0.levels.count == 2 } == true, "niveau : au-delà de quatre, chaque idée garde sa couleur")
+        check(heads.map { look($0, "p").ink == "#0033FF" && look($0, "u").ink == nil && $0.levels.isEmpty } == true, "niveau : « titres seulement » n'habille pas les feuilles")
+
+        // La boîte à styles, en mode niveau.
+        _ = NSApplication.shared
+        let e = Editor(), u = UndoManager(), t = Toolbox(editor: e)
+        e.undo = u
+        e.load(MindMap(root: Idea("centre", [Idea("a"), Idea("b")])))
+        e.select(id(e.map, "a"))
+        let base = e.map
+        t.toggleItalic(); t.spread()
+        check(e.map.level(1) == Look(italic: true) && e.current.look.isEmpty && look(e.map, "b").italic == true, "niveau : « comme l'idée » donne son habit à toutes")
+        t.whole = true; t.resize(by: 3); t.toggleBold()
+        check(e.map.level(1) == Look(bold: false, italic: true, size: 16) && e.map.root.children.allSatisfy(\.look.isEmpty), "niveau : la boîte règle le niveau, pas l'idée")
+        t.whole = false; t.toggleBold(); t.align()
+        check(e.map.root.children.allSatisfy(\.look.isEmpty), "niveau : « tout aligner » retire les exceptions")
+        while u.canUndo { u.undo() }
+        check(e.map == base, "niveau : ⌘Z revient au départ")
+    }
+
+    private static func bracing(_ check: (Bool, String) -> Void) {
+        func id(_ m: MindMap, _ t: String) -> UUID { var r: UUID?; m.root.walk { if $0.text == t { r = $0.id } }; return r ?? UUID() }
+        func names(_ m: MindMap, _ s: String) -> [String] { m.root.find(id(m, s))?.gathers.compactMap { m.root.find($0)?.text } ?? [] }
+        func order(_ m: MindMap, _ p: String) -> String { m.root.find(id(m, p))!.children.map(\.text).joined() }
+        func add(_ m: inout MindMap, _ s: String, _ over: [String]) -> Bool {
+            guard let g = m.gatherable(over.map { id(m, $0) }) else { return false }
+            var i = Idea(s); i.gathers = g.members
+            m.insert(i, in: g.parent.id, side: g.parent.children.first { $0.id == g.members[0] }?.side)
+            m.tidyBraces()
+            return true
+        }
+        func overlaps(_ l: Layout) -> Bool {
+            l.nodes.indices.contains { i in l.nodes.indices.contains { j in j > i && l.nodes[i].frame.intersects(l.nodes[j].frame) } }
+        }
+        let base = MindMap(root: Idea("centre", [Idea("p", [Idea("a", [Idea("une branche assez longue")]), Idea("b"), Idea("c"), Idea("d"), Idea("e")]), Idea("q")]))
+        var m = base
+        check(add(&m, "S", ["c", "a"]) && names(m, "S") == ["a", "b", "c"] && order(m, "p") == "abcSde", "accolade : réunit la suite entière, résumé rangé derrière")
+        check(m.gatherable([id(m, "c"), id(m, "d")]) == nil && m.gatherable([id(m, "a"), id(m, "q")]) == nil && m.gatherable([id(m, "S")]) == nil, "accolade : refuse d'en couper une autre, de mêler deux parents, de se doubler")
+        check(add(&m, "T", ["S", "d"]) && names(m, "T") == ["a", "b", "c", "d"], "accolade : peut en contenir une autre")
+        m.root.mutate(id(m, "S")) { $0.children = (0..<9).map { Idea("suite \($0)") } }
+        let l = Layout(m, size: Renderer.size), s = l[id(m, "S")]!, t = l[id(m, "T")]!, far = l[id(m, "une branche assez longue")]!
+        check(!overlaps(l) && s.side == l[id(m, "a")]!.side && (s.frame.midX - far.frame.midX) * s.side > 0 && (t.frame.midX - s.frame.midX) * s.side > 0, "accolade : le résumé est au large de tout, même plus haut que ses idées")
+        let r = Renderer(layout: l), h = r.hooks()
+        check(h.count == 2 && h[s.id]!.rect.contains(far.frame) && (h[s.id]!.tip.x - s.into(s.frame).x) * s.side < 0 && l.bounds.contains(h[t.id]!.rect), "accolade : dessinée entre les idées et leur résumé")
+        check(l.neighbour(of: s.id, s.side > 0 ? .left : .right).map { m.root.find($0)!.gathers.isEmpty } == true && l.neighbour(of: id(m, "b"), s.side > 0 ? .right : .left) == s.id, "accolade : les flèches du clavier passent des idées au résumé")
+
+        var k = base
+        _ = add(&k, "S", ["b", "c"])
+        var x = k
+        x.shift(id(x, "c"), by: 1)
+        check(names(x, "S") == ["b"] && order(x, "p") == "abSdce", "accolade : descendre par-dessus une idée du dehors fait sortir")
+        x = k; x.shift(id(x, "d"), by: -1)
+        check(names(x, "S") == ["b", "d", "c"], "accolade : monter parmi les idées réunies fait entrer")
+        x = k; x.shift(id(x, "S"), by: 1)
+        check(order(x, "p") == "adbcSe" && names(x, "S") == ["b", "c"] && x.grouped([id(x, "b"), id(x, "c")]) == [id(x, "S")], "accolade : déplacer le résumé déplace tout le groupe")
+        x = k; x.move([id(x, "b"), id(x, "c")], to: id(x, "q"))
+        check(order(x, "q") == "bcS" && names(x, "S") == ["b", "c"], "accolade : le groupe emporte son résumé ailleurs")
+        x = k; x.move([id(x, "b")], to: id(x, "p"))
+        check(names(x, "S") == ["c"] && order(x, "p") == "acSdeb", "accolade : glisser une idée plus loin la fait sortir")
+        x = k; x.root.remove(id(x, "b")); x.root.remove(id(x, "c")); x.prune()
+        check(order(x, "p") == "aSde" && names(x, "S").isEmpty, "accolade : sans idées, le résumé redevient une idée")
+        x = k; x.root.mutate(id(x, "b")) { $0.text = "z" }; x.root.mutate(id(x, "p")) { $0.sortChildren() }; x.tidyBraces()
+        check(order(x, "p") == "aczSde", "accolade : trier garde le groupe entier")
+        let c = k.clip([k.root.find(id(k, "p"))!]).fresh()
+        let copy = c.ideas[0].children.first { $0.text == "S" }!
+        check(copy.gathers == c.ideas[0].children.filter { ["b", "c"].contains($0.text) }.map(\.id), "accolade : une copie réunit les copies")
+
+        // Opérations au hasard : toujours une suite sans trou, du même côté, et rien de perdu.
+        var g = SystemRandomNumberGenerator(), ok = true
+        for _ in 0..<60 {
+            var y = MindMap(root: Idea("centre", (0..<6).map { Idea("n\($0)", (0..<4).map { Idea("k\($0)") }) }))
+            for _ in 0..<25 {
+                var all: [Idea] = []; y.root.walk { all.append($0) }
+                let i = all.randomElement(using: &g)!.id, j = all.randomElement(using: &g)!.id, n = y.root.count
+                switch Int.random(in: 0..<6, using: &g) {
+                case 0, 1: if let q = y.gatherable([i]) ?? y.gatherable([j]) { var s = Idea("S"); s.gathers = q.members; y.insert(s, in: q.parent.id, side: q.parent.children.first { $0.id == q.members[0] }?.side); y.prune(); ok = ok && y.root.count == n + 1 }
+                case 2: y.move([i], to: j, side: Bool.random(using: &g) ? 1 : -1); y.prune(); ok = ok && y.root.count == n
+                case 3: y.shift(i, by: Bool.random(using: &g) ? 1 : -1); y.prune(); ok = ok && y.root.count == n
+                case 4: y.promote(i); y.prune(); ok = ok && y.root.count == n
+                default: y.demote(i); y.prune(); ok = ok && y.root.count == n
+                }
+                y.root.walk { p in
+                    for s in p.children where !s.gathers.isEmpty {
+                        let line = p.children.filter { $0.gathers.isEmpty && $0.side == s.side }.map(\.id)
+                        if let a = line.firstIndex(of: s.gathers[0]), a + s.gathers.count <= line.count, Array(line[a..<(a + s.gathers.count)]) == s.gathers {} else { ok = false }
+                    }
+                }
+            }
+            let l = Layout(y, size: Renderer.size)
+            ok = ok && l.nodes.count == y.root.count && !overlaps(l)
+            y.normalize()
+            ok = ok && (try? JSONDecoder().decode(MindMap.self, from: JSONEncoder().encode(y))) == y
+            let mm = try? Formats.read(Data(Formats.freeplane(y).utf8), ext: "mm", name: "x").map
+            func groups(_ m: MindMap?) -> [[String]] { var o: [[String]] = []; m?.root.walk { i in if let m { o.append(i.gathers.compactMap { m.root.find($0)?.text }) } }; return o }
+            ok = ok && groups(mm) == groups(y)
+        }
+        check(ok, "accolade : 1500 opérations au hasard, rien de perdu, rien ne se chevauche, .ramure et .mm fidèles")
+
+        // Un fichier tel que Freeplane l'écrit : résumé vide dont l'enfant porte le texte.
+        let fp = "<map version=\"freeplane 1.12.1\"><node TEXT=\"r\" ID=\"ID_1\"><node TEXT=\"x\" POSITION=\"bottom_or_right\" ID=\"ID_2\"/><node TEXT=\"y\" POSITION=\"bottom_or_right\" ID=\"ID_3\"><hook NAME=\"FirstGroupNode\"/></node><node TEXT=\"z\" POSITION=\"bottom_or_right\" ID=\"ID_4\"/><node TEXT=\"\" POSITION=\"bottom_or_right\" ID=\"ID_5\"><hook NAME=\"SummaryNode\"/><hook NAME=\"AlwaysUnfoldedNode\"/><node TEXT=\"bilan\" ID=\"ID_6\"/></node></node></map>"
+        let got = try? Formats.read(Data(fp.utf8), ext: "mm", name: "x")
+        check(got.map { names($0.map, "bilan") == ["y", "z"] && $0.map.root.count == 5 && $0.ignored.isEmpty } == true, "accolade : lue dans un fichier Freeplane")
+
+        // Le vrai geste : choisir, réunir, écrire.
+        _ = NSApplication.shared
+        let e = Editor(), u = UndoManager(), v = Canvas(editor: e)
+        e.undo = u
+        e.changed = { v.reload() }; e.selected = { v.selectionChanged() }; e.finishTyping = { v.commit() }
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 900), styleMask: [.titled], backing: .buffered, defer: true)
+        w.isReleasedWhenClosed = false
+        w.contentView = v
+        e.load(base)
+        e.choose([id(e.map, "b"), id(e.map, "c")])
+        v.summarize()
+        (w.firstResponder as? NSTextView)?.insertText("S", replacementRange: NSRange(location: 0, length: 0))
+        v.commit()
+        let done = names(e.map, "S") == ["b", "c"] && e.map.root.count == base.root.count + 1
+        u.undo()
+        check(done && e.map == base, "accolade : choisir, réunir, écrire ; un seul ⌘Z retire tout")
+        e.load(base)
+        e.perform("x") { m in var i = Idea("S"); i.gathers = [id(m, "b"), id(m, "c")]; m.insert(i, in: id(m, "p")) }
+        e.select(id(e.map, "c"))
+        v.addSibling(after: true)
+        e.finishTyping()
+        check(names(e.map, "S") == ["b", "c"], "accolade : une sœur laissée vide n'y reste pas")
+        u.undo()
+        check(e.map == base, "accolade : ⌘Z la retire")
+    }
+
+    private static func placing(_ check: (Bool, String) -> Void) {
+        _ = NSApplication.shared
+        let e = Editor(), u = UndoManager(), v = Canvas(editor: e)
+        e.undo = u
+        e.changed = { v.reload() }; e.selected = { v.selectionChanged() }; e.finishTyping = { v.commit() }
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 900), styleMask: [.titled], backing: .buffered, defer: true)
+        w.isReleasedWhenClosed = false
+        w.contentView = v
+        e.load(MindMap(root: Idea("centre", [Idea("a", [Idea("a1"), Idea("a2")]), Idea("b"), Idea("c")])))
+        func settle() { for _ in 0..<80 { v.step(0.1) } }
+        func id(_ t: String) -> UUID { var r: UUID?; e.map.root.walk { if $0.text == t { r = $0.id } }; return r! }
+        func place(_ t: String) -> CGRect { v.layout[id(t)]!.frame }
+        func drag(_ t: String, by d: CGPoint, _ m: NSEvent.ModifierFlags = []) {
+            let f = v.toView(place(t)), a = CGPoint(x: f.midX, y: f.midY)
+            func send(_ k: NSEvent.EventType, _ p: CGPoint, _ m: NSEvent.ModifierFlags) {
+                let ev = NSEvent.mouseEvent(with: k, location: v.convert(p, to: nil), modifierFlags: m, timestamp: 0, windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+                switch k { case .leftMouseDown: v.mouseDown(with: ev); case .leftMouseDragged: v.mouseDragged(with: ev); default: v.mouseUp(with: ev) }
+            }
+            let b = CGPoint(x: a.x + d.x * v.scale, y: a.y + d.y * v.scale)
+            send(.leftMouseDown, a, [])
+            for k in 1...6 { let t = CGFloat(k) / 6; send(.leftMouseDragged, CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t), m) }
+            send(.leftMouseUp, b, m); settle()
+        }
+        func near(_ a: CGRect, _ b: CGRect) -> Bool { abs(a.midX - b.midX) < 2 && abs(a.midY - b.midY) < 2 }
+        settle()
+
+        let a0 = place("a"), k0 = place("a1")
+        drag("a", by: CGPoint(x: 30, y: 180), .shift)
+        check(near(place("a"), a0.offsetBy(dx: 30, dy: 180)) && near(place("a1"), k0.offsetBy(dx: 30, dy: 180)) && e.map.parent(of: id("a"))?.id == e.map.root.id, "pose libre : ⇧ + glisser laisse l'idée là, sa branche suit, le parent ne change pas")
+        let put = place("a")
+        e.perform("x") { $0.insert(Idea("d"), in: $0.root.id, side: 1) }; settle()
+        check(near(place("a"), put), "pose libre : une nouvelle sœur ne la déplace pas")
+        u.undo(); u.undo(); settle()
+        check(near(place("a"), a0) && e.map.root.find(id("a"))?.spot == nil, "pose libre : ⌘Z la remet à sa place")
+        v.loose = true
+        drag("a2", by: CGPoint(x: -20, y: 150))
+        check(e.map.root.find(id("a2"))?.spot != nil && e.map.parent(of: id("a2"))?.text == "a", "pose libre : la touche LIBRE suffit")
+        let gap = CGPoint(x: place("b").midX - place("a2").midX, y: place("b").midY - place("a2").midY)
+        drag("a2", by: gap)
+        check(e.map.parent(of: id("a2"))?.text == "b" && e.map.root.find(id("a2"))?.spot == nil, "pose libre : lâchée sur une idée, elle s'y range")
+        drag("a", by: CGPoint(x: place("centre").midX - a0.midX - 260, y: 90))
+        let n = v.layout[id("a")]!
+        check(n.side == -1 && v.layout[id("a1")]!.frame.maxX < n.frame.minX, "pose libre : passée à gauche, sa branche s'ouvre à gauche")
+        drag("c", by: CGPoint(x: place("centre").midX - place("c").midX, y: 260))
+        let c = v.layout[id("c")]!, p = v.layout[e.map.root.id]!, (from, to, up) = Renderer.ends(p, p.frame, c, c.frame)
+        check(up && from.y == p.frame.maxY && to.y == c.frame.minY, "pose libre : sous son parent, le câble passe par le bas")
+
+        let back = try? JSONDecoder().decode(MindMap.self, from: JSONEncoder().encode(e.map))
+        let mm = try? Formats.read(Data(Formats.freeplane(e.map).utf8), ext: "mm", name: "x").map
+        func spots(_ m: MindMap?) -> [Spot?] { var l: [Spot?] = []; m?.root.walk { l.append($0.spot) }; return l }
+        check(back == e.map && spots(mm) == spots(e.map) && spots(mm).contains { $0 != nil }, "pose libre : gardée dans .ramure et .mm")
+        check(Renderer.forExport(e.map, night: false).area.contains(c.frame), "pose libre : rien ne sort du cadre à l'export")
+        var broken = e.map
+        broken.root.children[0].spot = Spot(x: 1e12, y: 0, left: false)
+        check((try? JSONDecoder().decode(MindMap.self, from: JSONEncoder().encode(broken)))?.root.children[0].spot == nil, "pose libre : une place absurde est ignorée")
+    }
+
+    private static func master(_ check: (Bool, String) -> Void) {
+        var g = SystemRandomNumberGenerator()
+        let two = [Idea("gauche"), Idea("droite")]
+        var n = [0, 0]
+        for _ in 0..<4000 { let t = Throw.flip(two, &g); if t.target == two[t.total - 1].id { n[t.total - 1] += 1 } }
+        check(n[0] + n[1] == 4000 && abs(n[0] - 2000) < 200, "pièce : équitable, pile va à la première idée, face à la seconde")
+        check(Throw.flip([], &g).target == nil && Throw.from(Idea("choix", two), &g)?.coin == true && Throw.from(Idea("choix", two + [Idea("x")]), &g)?.coin == false, "pièce : deux branches se jouent à pile ou face, trois au dé")
+        var heavy = two; heavy[0].attributes = [Attribute(name: "poids", value: "3")]
+        check(Throw.from(Idea("choix", heavy), &g)?.dice.sides == 4, "pièce : jamais quand les poids diffèrent")
+
+        let d = Dice(count: 1, sides: 20, mod: 2), up = (0..<4000).map { _ in Throw.free(d, edge: 1, &g) }, down = (0..<4000).map { _ in Throw.free(d, edge: -1, &g) }
+        func mean(_ l: [Throw]) -> Double { Double(l.map(\.total).reduce(0, +)) / Double(l.count) }
+        check(up.allSatisfy { $0.faces.count == 2 && $0.total == $0.faces.max()! + 2 } && abs(mean(up) - 15.825) < 0.5 && abs(mean(down) - 9.175) < 0.5, "dé : avantage et désavantage")
+        check(Throw.free(Dice(count: 3, sides: 6, mod: -1), edge: 0, &g).faces.count == 3, "dé : lancer libre")
+        let v = Gauge("7/10")!
+        check(v.told("-5") == "2/10" && v.told("−9") == "0/10" && v.told("+9") == "10/10" && v.told("4") == "4/10" && v.told("") == nil && v.told("-") == nil, "jauge : retirer, rendre, fixer")
+
+        func who(_ s: String, _ b: String, _ pv: String) -> Idea { var i = Idea(s); i.attributes = [Attribute(name: "Init", value: b), Attribute(name: "Mana", value: "1/9"), Attribute(name: "*PV", value: pv)]; return i }
+        let a = who("a", "+100", "5/5"), b = who("b", "+50", "0/5"), c = who("c", "−100", "5/5")
+        var f = Combat()
+        f.enter([c, b, a], &g)
+        check(f.order.map(\.id) == [a.id, b.id, c.id] && f.now == a.id && Combat.life(a) == 2, "combat : rangé par initiative, bonus compris")
+        let alive = { (id: UUID) in id != b.id }
+        check(Combat.isDown(b) && f.next(up: alive) && f.now == c.id && f.round == 1 && f.next(up: alive) && f.now == a.id && f.round == 2, "combat : un combattant à terre est sauté, le tour avance")
+        f.set(a.id, -200)
+        check(f.now == a.id && f.order.last?.id == a.id && f.queue.first?.id == a.id, "combat : changer un score ne vole le tour de personne")
+        f.enter([a, who("d", "0", "1/1")], &g)
+        check(f.order.count == 4 && f.now == a.id, "combat : on y entre en route, une seule fois")
+        f.keep { $0 != a.id }
+        check(f.order.count == 3 && f.now == b.id, "combat : une idée supprimée en sort")
+        check(!f.next { _ in false }, "combat : personne debout, on s'arrête")
+    }
+
+    private static func lore(_ check: (Bool, String) -> Void) {
+        let fm = FileManager.default, dir = fm.temporaryDirectory.appendingPathComponent("ramure-" + UUID().uuidString)
+        defer { try? fm.removeItem(at: dir) }
+        func write(_ p: String, _ s: String) {
+            let u = dir.appendingPathComponent(p)
+            try? fm.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? Data(s.utf8).write(to: u)
+        }
+        let zoe = "---\nname: Zoé-7   # nom\naliases: [\"Zoé, la muette\", 'Z7', [[zoe|Z]]]\ntype: personnage\nrace: robotarii\nfaction: cgu\nstatut: canonique\ndate_revision: 2026-01-01\namis:\n  - pol\n  - \"Léa\"\n---\n\n# Zoé\n\nElle se tait.\nElle attend.\n"
+        write("perso/zoe-7.md", zoe)
+        write("perso/pol.md", "---\nname: Pol\nstatut: stub\n---\nPol.\n")
+        write("factions/cgu.md", "---\nname: Conseil des Gouvernances Unies\naliases: [CGU]\nstatut: canonique\n---\nLe régime.\n")
+        write("a/double.md", "un\n"); write("b/double.md", "deux\n")
+        write("_templates/zoe.md", zoe); write("index.md", "index\n")
+        guard let l = Library.scan(dir), let c = l.cards["perso/zoe-7.md"] else { check(false, "canon : dossier lu"); return }
+        check(l.cards.count == 5 && c.names == ["Zoé-7", "zoe-7", "Zoé, la muette", "Z7", "zoe"] && c.front["amis"] == ["pol", "Léa"] && c.front["race"] == ["robotarii"], "canon : en-têtes lus, gabarits et index laissés de côté")
+        check(l.named("ZOE 7")?.path == c.path && l.named("double") == nil && l.search("gouvern").map(\.name) == ["Conseil des Gouvernances Unies"], "canon : retrouvé par nom ou alias, jamais au hasard entre deux")
+        var i = Idea("Zoé")
+        check(l.state(i) == nil, "canon : une idée non liée n'a pas de voyant")
+        i.canon = c.link
+        i.attributes = [Attribute(name: "Race", value: "Robotarii"), Attribute(name: "Faction", value: "Conseil des gouvernances unies"), Attribute(name: "amis", value: "Pol, lea"), Attribute(name: "PV", value: "3/6")]
+        check(l.state(i) == .ok, "canon : conforme, même écrit autrement")
+        var j = i
+        j.attributes[0].value = "humain"
+        if case .clash(let k)? = l.state(j) { check(k.count == 1 && k[0].contains("robotarii"), "canon : un attribut qui contredit la fiche est nommé") } else { check(false, "canon : un attribut qui contredit la fiche est nommé") }
+        var p = Idea("Pol"); p.canon = l.cards["perso/pol.md"]!.link
+        check(l.state(p) == .draft("stub"), "canon : une fiche pas encore canonique se voit")
+
+        write("perso/zoe-7.md", zoe.replacingOccurrences(of: "2026-01-01", with: "2026-12-23"))
+        check(Library.scan(dir)?.state(i) == .ok, "canon : la date de révision seule ne compte pas")
+        write("perso/zoe-7.md", zoe.replacingOccurrences(of: "Elle se tait.", with: "Elle parle."))
+        try? fm.setAttributes([.modificationDate: Date(timeIntervalSinceNow: 60)], ofItemAtPath: dir.appendingPathComponent("perso/zoe-7.md").path)
+        let new = Library.scan(dir, old: l)
+        let d = new?.card(i.canon!).flatMap { Library.difference(i.canon!, $0) }
+        check(new?.state(i) == .changed && d?.map { ($0.gone ? "-" : "+") + $0.line } == ["-Elle se tait.", "+Elle parle."], "canon : une fiche modifiée se voit, ligne à ligne")
+        try? fm.createDirectory(at: dir.appendingPathComponent("ailleurs"), withIntermediateDirectories: true)
+        try? fm.moveItem(at: dir.appendingPathComponent("perso/pol.md"), to: dir.appendingPathComponent("ailleurs/pol.md"))
+        try? fm.removeItem(at: dir.appendingPathComponent("perso/zoe-7.md"))
+        let last = Library.scan(dir, old: new)
+        check(last?.state(p) == .draft("stub") && last?.state(i) == .missing, "canon : fiche rangée ailleurs suivie, fiche supprimée signalée")
+        check(Library.scan(dir.appendingPathComponent("absent")) == nil, "canon : dossier absent, aucune fausse alerte")
+
+        var m = MindMap(root: Idea("r", [i]))
+        let back = try? JSONDecoder().decode(MindMap.self, from: JSONEncoder().encode(m))
+        let mm = try? Formats.read(Data(Formats.freeplane(m).utf8), ext: "mm", name: "x").map.root.children.first
+        check(back == m && mm?.canon?.path == c.path && mm?.canon?.mark == c.mark && mm?.attributes == i.attributes, "canon : gardé dans .ramure et .mm")
+        m = m.forPlayers
+        check(m.root.children[0].canon == nil, "canon : rien n'en passe chez les joueurs")
+    }
+
+    private static func patch(_ check: (Bool, String) -> Void) {
+        let g: [(String, String, Signal)] = [("SAW", "IN", .audio), ("ENV", "CUTOFF CV", .cv), ("PITCH", "1V/OCT", .cv), ("GATE", "GATE", .gate), ("MIDI OUT", "MIDI IN", .midi), ("OUT L", "1", .audio)]
+        check(g.allSatisfy { Signal.guess($0.0, $0.1) == $0.2 }, "patch : signal deviné d'après les prises")
+        func module(_ t: String, _ ins: String, _ outs: String) -> Idea { var i = Idea(t); Patch.set(&i, ins: ins, outs: outs); return i }
+        var vco = module("VCO", "1V/OCT, FM", "SAW, TRI")
+        vco.attributes.append(Attribute(name: "PV", value: "2/4"))
+        let vcf = module("VCF", "IN, CUTOFF CV", "OUT"), plain = Idea("Table")
+        _ = NSApplication.shared
+        let e = Editor(), u = UndoManager(), v = Canvas(editor: e)
+        e.undo = u
+        e.changed = { v.reload() }; e.selected = { v.selectionChanged() }; e.finishTyping = { v.commit() }
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700), styleMask: [.titled], backing: .buffered, defer: true)
+        w.isReleasedWhenClosed = false
+        w.contentView = v
+        e.load(MindMap(root: Idea("rack", [vco, vcf, plain])))
+        for _ in 0..<80 { v.step(0.1) }
+        func hole(_ i: Idea, _ n: String, _ out: Bool) -> CGPoint { let p = v.layout[i.id]!; return v.toView(Renderer.hole(Jack(name: n, out: out), p, p.frame) ?? .zero) }
+        func drag(_ a: CGPoint, _ b: CGPoint) {
+            for (k, p) in [(NSEvent.EventType.leftMouseDown, a), (.leftMouseDragged, CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)), (.leftMouseDragged, b), (.leftMouseUp, b)] {
+                let ev = NSEvent.mouseEvent(with: k, location: v.convert(p, to: nil), modifierFlags: [], timestamp: 0, windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+                switch k { case .leftMouseDown: v.mouseDown(with: ev); case .leftMouseDragged: v.mouseDragged(with: ev); default: v.mouseUp(with: ev) }
+            }
+            for _ in 0..<80 { v.step(0.1) }
+        }
+        let n = v.layout[vco.id]!, holes = Patch.jacks(vco).compactMap { Renderer.hole($0, n, n.frame) }
+        check(holes.count == 4 && holes.allSatisfy(n.frame.contains) && Renderer.parts(vco, 1).rows.map(\.index) == [2], "patch : prises posées dans le module, jauge toujours là")
+        drag(hole(vcf, "IN", false), hole(vco, "SAW", true))
+        let a = e.map.arrows.first
+        check(e.map.arrows.count == 1 && a?.from == vco.id && a?.plug == "SAW" && a?.to == vcf.id && a?.socket == "IN" && a?.kind == .audio && e.map.root.children.count == 3, "patch : tiré à l'envers, le câble va quand même de la sortie à l'entrée")
+        drag(hole(vco, "TRI", true), hole(vcf, "IN", false))
+        drag(hole(vco, "TRI", true), hole(vcf, "OUT", true))
+        drag(hole(vco, "FM", false), hole(vcf, "CUTOFF CV", false))
+        check(e.map.arrows.count == 1, "patch : prise occupée, deux sorties, deux entrées : refusé")
+        drag(hole(vco, "SAW", true), hole(vcf, "CUTOFF CV", false))
+        drag(hole(vco, "TRI", true), hole(vco, "FM", false))
+        check(e.map.arrows.count == 3 && e.map.arrows[1].kind == .cv && e.map.arrows[2].from == e.map.arrows[2].to, "patch : une sortie alimente deux entrées, un module se branche sur lui-même")
+        u.undo(); u.redo()
+        let sheet = Patch.sheet(e.map)
+        check(sheet.contains("VCO · SAW") && sheet.contains("→  VCF · IN") && sheet.hasPrefix("AUDIO") && sheet.contains("\nCV\n"), "patch : feuille rangée par signal")
+        let r = Renderer.forExport(e.map, night: true)
+        check(e.map.arrows.allSatisfy { r.curve($0).map { r.area.contains($0.a) && r.area.contains($0.at(0.5)) } == true }, "patch : tous les câbles tiennent dans l'export")
+        let back = try? JSONDecoder().decode(MindMap.self, from: JSONEncoder().encode(e.map))
+        let mm = try? Formats.read(Data(Formats.freeplane(e.map).utf8), ext: "mm", name: "x")
+        check(back == e.map && mm?.map.arrows.map(\.kind) == e.map.arrows.map(\.kind) && mm?.map.arrows.map(\.plug) == e.map.arrows.map(\.plug) && mm?.map.arrows.map(\.socket) == e.map.arrows.map(\.socket) && mm?.ignored.isEmpty == true, "patch : gardé dans .ramure et .mm")
+        e.perform("x") { $0.root.remove(vcf.id) }
+        check(e.map.arrows.count == 1, "patch : les câbles d'un module supprimé partent avec lui")
+    }
+
     private static func game(_ check: (Bool, String) -> Void) {
         let ok: [(String, Dice?)] = [("2d6+3", Dice(count: 2, sides: 6, mod: 3)), ("Rencontre d20", Dice(count: 1, sides: 20, mod: 0)), ("d%", Dice(count: 1, sides: 100, mod: 0)),
                                      ("1D8 − 1", Dice(count: 1, sides: 8, mod: -1)), ("0d6", nil), ("d1", nil), ("abcd6", nil), ("rien", nil)]
@@ -316,7 +742,7 @@ enum SelfTest {
         // Voile : rien ne doit filtrer, sous aucun format.
         var trap = Idea("SECRET-piège", [Idea("SECRET-dessous")]), room = Idea("Salle", [Idea("Coffre")])
         trap.secret = true; trap.style = "SECRET-style"; trap.children[0].picture = Picture(id: "SECRET-image", width: 10, height: 10)
-        room.note = "SECRET-note"; room.link = "/SECRET/chemin"; room.children[0].link = "#" + trap.id.uuidString
+        room.attributes = [Attribute(name: "*PV", value: "SECRET"), Attribute(name: "PV", value: "3/4")]; room.note = "SECRET-note"; room.link = "/SECRET/chemin"; room.children[0].link = "#" + trap.id.uuidString
         var m = MindMap(root: Idea("Donjon", [room, trap]))
         m.images["SECRET-image"] = Data([1]); m.styles = [NamedStyle(name: "SECRET-style", look: Look())]
         m.arrows = [Arrow(from: room.id, to: trap.id, label: "SECRET-flèche")]
@@ -324,6 +750,7 @@ enum SelfTest {
         var texts = [Formats.markdown(p.root), Formats.opml(p.root), Formats.html(p), Formats.plain(p.root), Formats.freeplane(p, folder: "x")]
         texts.append((try? JSONEncoder().encode(p)).map { String(decoding: $0, as: UTF8.self) } ?? "SECRET")
         check(m.secrets == 2 && texts.allSatisfy { !$0.contains("SECRET") && !$0.contains(trap.id.uuidString) && $0.contains("Coffre") }, "voile : aucun secret dans les six formats de la version joueurs")
+        check(p.root.children[0].attributes.map(\.name) == ["PV"] && Combat.life(room) == 1, "voile : un attribut à étoile reste chez le MJ")
         check(m.isVeiled(trap.children[0].id) && !m.isVeiled(room.id), "voile : la branche suit")
         var nest = MindMap(root: Idea("r", [Idea("a", [Idea("b", [Idea("c")]), Idea("d")])]))
         let a = nest.root.children[0], b = a.children[0], c = b.children[0], d = a.children[1]
