@@ -6,6 +6,8 @@ final class Conductor: NSView {
     /// Dossier de la carte, pour retrouver un son rangé à côté.
     var home: () -> URL? = { nil }
     var leave: () -> Void = {}
+    /// Gestes du MJ, faits par la fenêtre : d lancer, v voiler, m montrer aux joueurs.
+    var game: (Character) -> Void = { _ in }
     var lost: (UUID) -> Void = { _ in }
     private var top: UUID?
     private(set) var plan: Rundown
@@ -15,8 +17,8 @@ final class Conductor: NSView {
 
     private let screen = Screen(frame: .zero), list = Running(), listScroll = NSScrollView(), stage = Stage()
     private let note = NSTextView(frame: NSRect(x: 0, y: 0, width: 300, height: 100)), noteScroll = NSScrollView()
-    private var goKey, backKey, nextKey, playKey, zeroKey, fullKey, quitKey: KeyCap!
-    private var keys: [KeyCap] { [goKey, backKey, nextKey, playKey, zeroKey, fullKey, quitKey] }
+    private var diceKey, goKey, backKey, nextKey, playKey, zeroKey, fullKey, quitKey: KeyCap!
+    private var keys: [KeyCap] { [goKey, backKey, nextKey, playKey, zeroKey, diceKey, fullKey, quitKey] }
 
     init(editor: Editor) {
         self.editor = editor
@@ -27,6 +29,7 @@ final class Conductor: NSView {
         nextKey = KeyCap("chevron.right", "SUITE", "Idée suivante (→)", self, #selector(forward))
         playKey = KeyCap("speaker.wave.2.fill", "ÉCOUTER", "Lancer ou arrêter le son (Retour)", self, #selector(play))
         zeroKey = KeyCap("arrow.counterclockwise", "À ZÉRO", "Remettre le chronomètre à zéro et revenir au début (R)", self, #selector(zero))
+        diceKey = KeyCap("dice.fill", "DÉ", "Tirer au sort parmi les enfants, ou lancer le dé écrit (D)", self, #selector(roll))
         fullKey = KeyCap("arrow.up.left.and.arrow.down.right", "PLEIN ÉCRAN", "Plein écran (F)", self, #selector(full))
         quitKey = KeyCap("xmark", "CARTE", "Revenir à la carte ; le chronomètre et le son continuent (Échap)", self, #selector(quit))
         listScroll.documentView = list
@@ -126,6 +129,8 @@ final class Conductor: NSView {
         else if !Player.shared.toggle(i, home: home(), at: f) { lost(i.id) }
         tick()
     }
+    @objc private func roll() { game("d") }
+    func go(to id: UUID) { if let k = plan.steps.firstIndex(where: { $0.idea.id == id }) { go(k) } }
     @objc private func full() { window?.toggleFullScreen(nil) }
     @objc private func quit() { leave() }
 
@@ -142,6 +147,7 @@ final class Conductor: NSView {
         default:
             switch e.charactersIgnoringModifiers?.lowercased() {
             case "r": if !e.isARepeat { zero() }
+            case let k? where ["d", "v", "m"].contains(k): if !e.isARepeat { game(Character(k)) }
             case "f": if !e.isARepeat { full() }
             default: break
             }
@@ -181,7 +187,7 @@ final class Conductor: NSView {
         var x: CGFloat = 16
         for (n, k) in keys.enumerated() {
             let s = k.intrinsicContentSize
-            if n == 1 || n == 3 || n == 5 { x += 10 }
+            if n == 1 || n == 3 || n == 5 || n == 6 { x += 10 }
             k.frame = NSRect(x: x, y: 8, width: s.width, height: s.height)
             x += s.width + 4
         }
@@ -232,7 +238,7 @@ final class Conductor: NSView {
                 x += CGFloat(min(s.depth, 5)) * 9
                 let time = s.budget > 0 ? Clock.text(s.budget) : "", w = (time as NSString).size(withAttributes: small).width
                 (time as NSString).draw(at: NSPoint(x: r.maxX - w - 6, y: r.minY + 8), withAttributes: small)
-                let t = (s.idea.sound == nil ? "" : "♪ ") + name(s.idea)
+                let t = (s.veiled ? "▨ " : "") + (s.idea.sound == nil ? "" : "♪ ") + name(s.idea)
                 (t as NSString).draw(in: NSRect(x: x, y: r.minY + 6, width: max(0, r.maxX - w - 14 - x), height: 16),
                                      withAttributes: [.font: Theme.mono(11, bold: s.depth < 2), .foregroundColor: ink, .paragraphStyle: p])
             }
@@ -321,7 +327,7 @@ final class Conductor: NSView {
             Renderer.weave(c, s.path.count > 1 ? s.path[1] : i.text, NSRect(x: 0, y: 0, width: 24 * z, height: bounds.height), i.look.edge.flatMap { NSColor(css: $0) } ?? Theme.accent, cell: (4 * z).rounded())
 
             let cut = NSMutableParagraphStyle(); cut.lineBreakMode = .byTruncatingHead
-            (s.path.joined(separator: " › ") as NSString).draw(in: p.path, withAttributes: [.font: Theme.mono(12 * z, bold: true), .foregroundColor: Theme.accent, .paragraphStyle: cut])
+            ((s.veiled ? "▨ VOILÉ  " : "") + s.path.joined(separator: " › ") as NSString).draw(in: p.path, withAttributes: [.font: Theme.mono(12 * z, bold: true), .foregroundColor: Theme.accent, .paragraphStyle: cut])
             if let pic = i.picture, let img = Pictures.image(pic.id, owner.editor.map.images) {
                 img.draw(in: p.picture, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high.rawValue])
             }

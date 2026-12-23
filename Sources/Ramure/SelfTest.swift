@@ -2,14 +2,17 @@ import AppKit
 
 /// Vérifie modèle, disposition et formats sans ouvrir de fenêtre : `Ramure --selftest`.
 enum SelfTest {
-    static func export(_ from: String, _ to: String, night: Bool) -> Int32 {
+    static func export(_ from: String, _ to: String, night: Bool, all: Bool = false) -> Int32 {
         do {
             let i = URL(fileURLWithPath: from), o = URL(fileURLWithPath: to), d = try Data(contentsOf: i)
             let m = i.pathExtension == "ramure" ? try JSONDecoder().decode(MindMap.self, from: d)
                 : try { let g = try Formats.read(d, ext: i.pathExtension, name: i.deletingPathExtension().lastPathComponent, folder: i.deletingLastPathComponent())
                     g.ignored.sorted { $0.key < $1.key }.forEach { print("non repris — \($0.key) : \($0.value)") }; return g.map }()
-            try MapWindow.write(m, ext: o.pathExtension, night: night, to: o)
-            print("✓ \(m.root.count) idées → \(to)")
+            // Une carte à secrets sort en version joueurs, sauf demande contraire.
+            let n = m.secrets
+            if n > 0 { print(all ? "version MJ : \(n) idées voilées comprises" : "version joueurs : \(n) idées voilées et les notes retirées (--mj pour tout garder)") }
+            try MapWindow.write(n > 0 && !all ? m.forPlayers : m, ext: o.pathExtension, night: night, to: o)
+            print("✓ \((n > 0 && !all ? m.forPlayers : m).root.count) idées → \(to)")
             return 0
         } catch { print("✗ \(error.localizedDescription)"); return 1 }
     }
@@ -111,6 +114,8 @@ enum SelfTest {
 
         extras(check)
         gestures(check)
+        game(check)
+
         onAir(check)
 
         // Grande carte.
@@ -283,6 +288,54 @@ enum SelfTest {
     }
 
     /// Durées, sons, conducteur. Le son d'essai est lu à volume nul.
+    private static func game(_ check: (Bool, String) -> Void) {
+        let ok: [(String, Dice?)] = [("2d6+3", Dice(count: 2, sides: 6, mod: 3)), ("Rencontre d20", Dice(count: 1, sides: 20, mod: 0)), ("d%", Dice(count: 1, sides: 100, mod: 0)),
+                                     ("1D8 − 1", Dice(count: 1, sides: 8, mod: -1)), ("0d6", nil), ("d1", nil), ("abcd6", nil), ("rien", nil)]
+        check(ok.allSatisfy { Dice.find($0.0) == $0.1 }, "dé : lu dans un texte, refusé si douteux")
+        var g = SystemRandomNumberGenerator()
+        let many = (0..<4000).map { _ in Dice(count: 2, sides: 6, mod: 3).roll(&g) }
+        check(many.allSatisfy { $0.count == 2 && $0.allSatisfy((1...6).contains) } && Set(many.map { $0[0] }).count == 6, "dé : toutes les faces sortent, aucune autre")
+
+        // Table : 2d6 pondère 7 bien plus que 2 ; une ligne sortie ne revient pas.
+        var table = Idea("Rencontre 2d6", [Idea("2-6 : loups"), Idea("7 : rien"), Idea("8–12 : ogre")])
+        check(Throw.ranges(table.children) == [2...6, 7...7, 8...12] && Throw.ranges([Idea("1 : a"), Idea("3 : b")]) == nil && Throw.ranges([Idea("01-50 a"), Idea("51-00 b")]) == [1...50, 51...100], "table : tranches lues, trous refusés, 00 vaut 100")
+        var hits = [UUID: Int]()
+        for _ in 0..<6000 { if let t = Throw.from(table, &g), let id = t.target { hits[id, default: 0] += 1; if t.dice.sides != 6 { hits[UUID()] = 1 } } }
+        let share = table.children.map { Double(hits[$0.id] ?? 0) / 6000 }
+        check(hits.count == 3 && abs(share[0] - 15.0 / 36) < 0.04 && abs(share[1] - 6.0 / 36) < 0.03, "table : les chances sont celles du dé écrit")
+        table.children[0].done = true
+        check((0..<300).allSatisfy { _ in Throw.from(table, &g)?.target != table.children[0].id }, "table : une ligne déjà sortie ne revient pas")
+        for k in table.children.indices { table.children[k].done = true }
+        check(Throw.from(table, &g) == nil, "table : tout est sorti, rien n'est tiré")
+        var bag = Idea("sac", [Idea("a"), Idea("b")])
+        bag.children[0].attributes = [Attribute(name: "Poids", value: "0")]
+        check((0..<200).allSatisfy { _ in Throw.from(bag, &g)?.target == bag.children[1].id }, "tirage : l'attribut poids compte")
+
+        check(Gauge("12/20")?.moved(1) == "13/20" && Gauge("0/6")?.moved(-1) == "0/6" && Gauge("6/6")?.moved(1) == "6/6" && Gauge("7/6") == nil && Gauge("24/12/2026") == nil && Gauge("a/b") == nil, "jauge : bornée, et une date n'en est pas une")
+
+        // Voile : rien ne doit filtrer, sous aucun format.
+        var trap = Idea("SECRET-piège", [Idea("SECRET-dessous")]), room = Idea("Salle", [Idea("Coffre")])
+        trap.secret = true; trap.style = "SECRET-style"; trap.children[0].picture = Picture(id: "SECRET-image", width: 10, height: 10)
+        room.note = "SECRET-note"; room.link = "/SECRET/chemin"; room.children[0].link = "#" + trap.id.uuidString
+        var m = MindMap(root: Idea("Donjon", [room, trap]))
+        m.images["SECRET-image"] = Data([1]); m.styles = [NamedStyle(name: "SECRET-style", look: Look())]
+        m.arrows = [Arrow(from: room.id, to: trap.id, label: "SECRET-flèche")]
+        let p = m.forPlayers
+        var texts = [Formats.markdown(p.root), Formats.opml(p.root), Formats.html(p), Formats.plain(p.root), Formats.freeplane(p, folder: "x")]
+        texts.append((try? JSONEncoder().encode(p)).map { String(decoding: $0, as: UTF8.self) } ?? "SECRET")
+        check(m.secrets == 2 && texts.allSatisfy { !$0.contains("SECRET") && !$0.contains(trap.id.uuidString) && $0.contains("Coffre") }, "voile : aucun secret dans les six formats de la version joueurs")
+        check(m.isVeiled(trap.children[0].id) && !m.isVeiled(room.id), "voile : la branche suit")
+        var nest = MindMap(root: Idea("r", [Idea("a", [Idea("b", [Idea("c")]), Idea("d")])]))
+        let a = nest.root.children[0], b = a.children[0], c = b.children[0], d = a.children[1]
+        nest.root.mutate(a.id) { $0.secret = true }
+        nest.unveil(c.id)
+        check(!nest.isVeiled(a.id) && !nest.isVeiled(b.id) && !nest.isVeiled(c.id) && nest.isVeiled(d.id), "voile : dévoiler une idée enfouie laisse ses voisines cachées")
+        if let q = try? JSONDecoder().decode(MindMap.self, from: JSONEncoder().encode(m)) { check(q.secrets == 2, "voile : gardé dans .ramure") } else { check(false, "voile : gardé dans .ramure") }
+        let back = try? Formats.read(Data(Formats.freeplane(m, folder: "x").utf8), ext: "mm", name: "x", folder: nil).map
+        check(back?.secrets == 2, "voile : aller-retour .mm")
+        check(Rundown(m.root, twoSided: false).steps.filter(\.veiled).count == 2, "voile : signalé dans le conducteur")
+    }
+
     private static func onAir(_ check: (Bool, String) -> Void) {
         UserDefaults.standard.setVolatileDomain(["volume": 0.0], forName: UserDefaults.argumentDomain)
         let good: [(String, Double?)] = [("3", 180), ("3:20", 200), ("1:02:03", 3723), ("90s", 90), ("2m30", 150), ("2 min", 120), ("1h15", 4500), ("1,5", 90),

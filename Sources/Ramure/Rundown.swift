@@ -4,6 +4,7 @@ import Foundation
 struct Rundown {
     struct Step {
         var idea: Idea, depth: Int, path: [String]
+        var veiled = false
         /// Fenêtre prévue, en secondes depuis le départ. Début et fin confondus : rien n'est prévu.
         var start = 0.0, end = 0.0
         /// Temps de l'idée et de toute sa branche.
@@ -14,17 +15,17 @@ struct Rundown {
 
     /// Lit une branche de haut en bas ; au centre, le côté droit d'abord, comme on lit la carte.
     init(_ root: Idea, twoSided: Bool) {
-        total = go(root, 0, [], 0, nil, twoSided)
+        total = go(root, 0, [], 0, nil, twoSided, false)
     }
 
     /// Une durée posée sur un parent vaut pour toute sa branche ; ses enfants sans durée se la partagent librement.
-    private mutating func go(_ i: Idea, _ depth: Int, _ path: [String], _ start: Double, _ limit: Double?, _ twoSided: Bool) -> Double {
+    private mutating func go(_ i: Idea, _ depth: Int, _ path: [String], _ start: Double, _ limit: Double?, _ twoSided: Bool, _ veiled: Bool) -> Double {
         let me = steps.count, sound = i.sound?.seconds ?? 0
-        steps.append(Step(idea: i, depth: depth, path: path, start: start))
+        steps.append(Step(idea: i, depth: depth, path: path, veiled: veiled, start: start))
         let kids = depth == 0 && twoSided ? i.children.filter { $0.side != -1 } + i.children.filter { $0.side == -1 } : i.children
         let inner = i.seconds.map { start + $0 } ?? limit
         var t = start + sound
-        for k in kids { t += go(k, depth + 1, path + [i.text.components(separatedBy: .newlines).joined(separator: " ")], t, inner, twoSided) }
+        for k in kids { t += go(k, depth + 1, path + [i.text.components(separatedBy: .newlines).joined(separator: " ")], t, inner, twoSided, veiled || k.secret) }
         let budget = max(i.seconds ?? 0, t - start)
         steps[me].budget = budget
         steps[me].end = i.seconds != nil ? start + budget : sound > 0 ? start + sound : max(start, limit ?? start)

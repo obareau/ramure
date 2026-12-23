@@ -11,6 +11,8 @@ final class Field: NSTextView {
 
 final class Canvas: NSView, NSTextViewDelegate {
     let editor: Editor
+    /// Vue des joueurs : rien n'est choisi ni survolé, et la carte peut remplir un grand écran.
+    var display = false
     var night = false { didSet { needsDisplay = true; styleField() } }
     var zoomed: () -> Void = {}
     /// Écrire met fin à la recherche : une idée neuve ne doit pas naître estompée.
@@ -184,7 +186,7 @@ final class Canvas: NSView, NSTextViewDelegate {
 
     func fit(animated: Bool = true) {
         let b = layout.bounds.insetBy(dx: -50, dy: -45)
-        let s = min(1.15, max(0.08, min(bounds.width / b.width, bounds.height / b.height)))
+        let s = min(display ? 3 : 1.15, max(0.08, min(bounds.width / b.width, bounds.height / b.height)))
         look(CGPoint(x: b.midX, y: b.midY), s, animated: animated)
     }
 
@@ -195,7 +197,7 @@ final class Canvas: NSView, NSTextViewDelegate {
 
     /// Garde l'idée choisie à l'écran, sans bouger si elle y est déjà.
     private func follow() {
-        guard let n = layout[editor.selection], bounds.width > 50 else { return }
+        guard !display, let n = layout[editor.selection], bounds.width > 50 else { return }
         let s = goal?.scale ?? scale, e = goal?.eye ?? eye
         let half = CGSize(width: bounds.width / 2 / s - 50 / s, height: bounds.height / 2 / s - 40 / s)
         var t = e
@@ -235,6 +237,7 @@ final class Canvas: NSView, NSTextViewDelegate {
         r.home = home(); r.playing = Player.shared.idea; r.paused = !Player.shared.playing; r.progress = Player.shared.progress
         r.images = editor.map.images; r.arrows = editor.map.arrows; r.arrow = arrow
         r.chosen = Set(editor.chosen)
+        if display { r.selected = nil; r.hovered = nil; r.chosen = [] }
         r.draw(c)
         if let id = linking, let n = layout[id] {
             let end = node(at: pointer).flatMap { $0.id == id ? nil : frame($0) } ?? CGRect(origin: pointer, size: .zero).insetBy(dx: 5, dy: 5)
@@ -295,7 +298,7 @@ final class Canvas: NSView, NSTextViewDelegate {
 
     /// Plan réduit en bas à droite, seulement quand la carte déborde de la fenêtre.
     private var overview: (box: CGRect, area: CGRect, k: CGFloat)? {
-        guard editingID == nil, !layout.nodes.isEmpty, bounds.width > 420, bounds.height > 300,
+        guard !display, editingID == nil, !layout.nodes.isEmpty, bounds.width > 420, bounds.height > 300,
               !visibleMap.insetBy(dx: -4, dy: -4).contains(layout.bounds) else { return nil }
         let a = layout.bounds.insetBy(dx: -30, dy: -30)
         let k = min(190 / a.width, 130 / a.height), s = CGSize(width: max(70, a.width * k), height: max(50, a.height * k))
@@ -391,8 +394,13 @@ final class Canvas: NSView, NSTextViewDelegate {
         // Cliquer dans un choix multiple le garde entier, au cas où on le glisse.
         if editor.others.contains(n.id), e.clickCount == 1 { editor.choose(editor.chosen.filter { $0 != n.id } + [n.id]) }
         else if n.id != editor.selection || e.clickCount == 2 { editor.select(n.id) }
-        if e.clickCount == 2 { edit(); return }
+        if e.clickCount == 2, Renderer.gauge(at: m, n, frame(n)) == nil { edit(); return }
         if e.clickCount == 1, !n.idea.link.isEmpty, Renderer.linkRect(n, frame(n)).contains(m) { follow(link: n.idea.link); return }
+        if let g = Renderer.gauge(at: m, n, frame(n)) {
+            // Deux clics rapides sur une jauge comptent pour deux crans.
+            editor.perform("Jauge") { $0.root.mutate(n.id) { i in if let v = Gauge(i.attributes[g.index].value) { i.attributes[g.index].value = v.moved(g.step) } } }
+            return
+        }
         if e.clickCount == 1, n.idea.sound != nil {
             let w = Renderer.waveRect(n, frame(n)), t = Player.track(w)
             if w.contains(m) { listen(n.id, at: m.x < t.minX ? nil : Double((m.x - t.minX) / t.width)); return }

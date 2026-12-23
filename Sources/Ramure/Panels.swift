@@ -29,7 +29,7 @@ final class KeyCap: NSControl {
     private var attributes: [NSAttributedString.Key: Any] {
         [.font: Theme.mono(9.5, bold: true), .foregroundColor: lit ? NSColor(hex: 0x171512) : Theme.cream]
     }
-    override var intrinsicContentSize: NSSize { NSSize(width: max(50, (label as NSString).size(withAttributes: attributes).width + 18), height: 42) }
+    override var intrinsicContentSize: NSSize { NSSize(width: max(42, (label as NSString).size(withAttributes: attributes).width + 12), height: 42) }
 
     override func mouseDown(with e: NSEvent) { if isEnabled { down = true } }
     override func mouseDragged(with e: NSEvent) { if isEnabled { down = bounds.contains(convert(e.locationInWindow, from: nil)) } }

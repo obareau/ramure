@@ -31,7 +31,7 @@ Télécharger le zip de la [dernière version](https://github.com/obareau/ramure
 
 À la souris : glisser une idée emporte sa branche, double-clic pour écrire, pincer ou ⌘ + molette pour zoomer. ⌘ + clic choisit plusieurs idées, ⇧ + glisser les entoure, ⌥ + glisser tire une flèche. Une image se colle ou se dépose sur une idée.
 
-La recherche accepte des critères : `#fait`, `#afaire`, `#voyant`, `#note`, `#lien`, `#image`, `#son`, `#durée`, `#tampon`, ou le nom d'un tampon ou d'un style.
+La recherche accepte des critères : `#fait`, `#afaire`, `#voyant`, `#note`, `#lien`, `#image`, `#son`, `#durée`, `#voile`, `#tampon`, ou le nom d'un tampon ou d'un style.
 
 ## Conducteur
 
@@ -47,6 +47,22 @@ La recherche accepte des critères : `#fait`, `#afaire`, `#voyant`, `#note`, `#l
 ⇧⌘D donne une durée à une idée (`3`, `3:20`, `90s`, `1h15`). Sur un parent, elle vaut pour toute la branche ; un son compte pour sa propre durée. Le côté droit de la carte passe avant le gauche. Changer d'idée ou revenir à la carte ne coupe ni le son ni le chronomètre.
 
 Un fichier audio se dépose sur une idée ; ⇧Espace l'écoute, un clic dans l'onde part de cet endroit. Le son n'est pas copié dans la carte : Ramure le retrouve s'il est déplacé, ou s'il est rangé dans le dossier de la carte.
+
+## Mener une partie
+
+⌘E voile une idée et sa branche : hachurées pour toi, absentes pour les joueurs. ⌥⌘J ouvre la vue des joueurs, à glisser sur le second écran (F ou double-clic pour le plein écran). Elle suit la carte en direct, sans les idées voilées, les notes, les sons ni les durées. ⇧⌘M y montre une idée en grand, avec son image ; encore ⇧⌘M revient à la carte.
+
+⌘R lance le dé, que les joueurs ne voient pas :
+
+- **Sur une idée qui a des enfants**, il en tire un et y va. Des enfants numérotés (`2-5 : rats`, `6-8 : rien`) forment une table ; un dé écrit dans le parent (`Rencontre 2d6`) en fixe les chances. Sinon chacun a sa chance, ou celle de son attribut `poids`.
+- **Une idée marquée « fait »** est déjà sortie et ne revient pas.
+- **Sans enfant**, il lance le dé écrit dans l'idée (`2d6+3`, `d20`, `d%`), sinon un d20.
+
+Un attribut `PV : 7/10` se dessine en jauge : un clic à droite monte d'un cran, à gauche descend.
+
+Dans le conducteur : D pour le dé, V pour voiler ou dévoiler, M pour montrer.
+
+Une carte qui a des secrets s'exporte et s'imprime en version joueurs ; une case de l'export permet de tout garder. Le fichier `.ramure`, lui, contient toujours tout : ne le donne pas aux joueurs.
 
 ## Fichiers
 

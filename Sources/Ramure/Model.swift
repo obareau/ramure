@@ -41,6 +41,8 @@ struct Idea: Codable, Equatable {
     var link = ""
     var lamp = false
     var done = false
+    /// Voilée : le MJ la voit, elle et sa branche ; les joueurs et les exports, non.
+    var secret = false
     var folded = false
     /// Côté de la carte (−1 gauche, 1 droite), seulement pour les enfants du centre.
     var side: Int?
@@ -63,7 +65,7 @@ struct Idea: Codable, Equatable {
         self.text = text; self.note = note; self.lamp = lamp; self.done = done; self.children = children
     }
 
-    private enum Key: String, CodingKey { case id, text, note, link, lamp, done, folded, side, children, detail, icons, attributes, picture, sound, seconds, cloud, style, look }
+    private enum Key: String, CodingKey { case id, text, note, link, lamp, done, secret, folded, side, children, detail, icons, attributes, picture, sound, seconds, cloud, style, look }
 
     /// Tolérant : un champ absent prend sa valeur par défaut. Tout nouveau champ doit être ajouté ici.
     init(from d: Decoder) throws {
@@ -74,6 +76,7 @@ struct Idea: Codable, Equatable {
         link = try c.decodeIfPresent(String.self, forKey: .link) ?? ""
         lamp = try c.decodeIfPresent(Bool.self, forKey: .lamp) ?? false
         done = try c.decodeIfPresent(Bool.self, forKey: .done) ?? false
+        secret = try c.decodeIfPresent(Bool.self, forKey: .secret) ?? false
         folded = try c.decodeIfPresent(Bool.self, forKey: .folded) ?? false
         side = try c.decodeIfPresent(Int.self, forKey: .side)
         children = try c.decodeIfPresent([Idea].self, forKey: .children) ?? []
@@ -96,6 +99,7 @@ struct Idea: Codable, Equatable {
         if !link.isEmpty { try c.encode(link, forKey: .link) }
         if lamp { try c.encode(true, forKey: .lamp) }
         if done { try c.encode(true, forKey: .done) }
+        if secret { try c.encode(true, forKey: .secret) }
         if folded { try c.encode(true, forKey: .folded) }
         try c.encodeIfPresent(side, forKey: .side)
         if !children.isEmpty { try c.encode(children, forKey: .children) }
@@ -187,7 +191,7 @@ struct Clip: Codable {
 }
 
 struct MindMap: Codable, Equatable {
-    static let current = 3
+    static let current = 4
     var version = MindMap.current
     var root: Idea
     var arrows: [Arrow] = []
@@ -240,6 +244,50 @@ struct MindMap: Codable, Equatable {
         root.walk { ids.insert($0.id); if let p = $0.picture { used.insert(p.id) } }
         arrows.removeAll { $0.from == $0.to || !ids.contains($0.from) || !ids.contains($0.to) }
         if used.count != images.count { images = images.filter { used.contains($0.key) } }
+    }
+
+    // MARK: voile
+
+    /// Idées cachées aux joueurs, branches comprises.
+    var secrets: Int {
+        func go(_ i: Idea) -> Int { i.children.reduce(0) { $0 + ($1.secret ? $1.count : go($1)) } }
+        return go(root)
+    }
+
+    /// Voilée elle-même, ou rangée sous une idée voilée. Le centre se voit toujours.
+    func isVeiled(_ id: UUID) -> Bool { (root.path(to: id) ?? []).dropFirst().contains { root.find($0)?.secret == true } }
+
+    /// Dévoile une idée et sa branche. Sous un parent voilé, le parent apparaît aussi, mais ses autres enfants restent voilés.
+    mutating func unveil(_ id: UUID) {
+        guard let path = root.path(to: id) else { return }
+        for (k, p) in path.enumerated() where root.find(p)?.secret == true {
+            root.mutate(p) { i in
+                i.secret = false
+                guard k + 1 < path.count else { return }
+                for c in i.children.indices where i.children[c].id != path[k + 1] { i.children[c].secret = true }
+            }
+            // La suite du chemin était cachée par ce parent : on la dévoile à son tour.
+            if k + 1 < path.count, p != id { root.mutate(path[k + 1]) { $0.secret = true } }
+        }
+    }
+
+    /// La carte telle que les joueurs peuvent la voir : ni idées voilées, ni notes, ni sons, ni durées.
+    var forPlayers: MindMap {
+        var m = self
+        m.root.secret = false
+        m.root.mutateAll { i, _ in
+            i.children.removeAll(where: \.secret)
+            i.note = ""; i.sound = nil; i.seconds = nil
+        }
+        var ids = Set<String>()
+        m.root.walk { ids.insert("#" + $0.id.uuidString) }
+        m.root.mutateAll { i, _ in if !i.link.isEmpty, !ids.contains(i.link), !i.link.lowercased().hasPrefix("http") { i.link = "" } }
+        // Un style au nom parlant trahirait ce qu'il habille.
+        var used = Set<String>()
+        m.root.walk { if let s = $0.style { used.insert(s) } }
+        m.styles.removeAll { !used.contains($0.name) }
+        m.prune()
+        return m
     }
 
     /// Habit réel : celui de l'idée par-dessus celui de son style.

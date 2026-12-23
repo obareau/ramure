@@ -88,7 +88,7 @@ enum MainMenu {
     /// Menu de la loupe : filtre et critères.
     static func search(_ w: MapWindow) -> NSMenu {
         let f = item("N'afficher que les résultats", #selector(W.toggleFilter))
-        let tokens = [("Faites", "#fait"), ("À faire", "#afaire"), ("Voyant allumé", "#voyant"), ("Avec note", "#note"), ("Avec lien", "#lien"), ("Avec image", "#image"), ("Avec son", "#son"), ("Avec durée", "#durée"), ("Avec tampon", "#tampon")].map { t -> NSMenuItem in
+        let tokens = [("Faites", "#fait"), ("À faire", "#afaire"), ("Voyant allumé", "#voyant"), ("Avec note", "#note"), ("Avec lien", "#lien"), ("Avec image", "#image"), ("Voilées", "#voile"), ("Avec son", "#son"), ("Avec durée", "#durée"), ("Avec tampon", "#tampon")].map { t -> NSMenuItem in
             let i = item(t.0, #selector(W.addToken(_:))); i.representedObject = t.1; return i
         }
         let m = menu("Chercher", [f, bar] + tokens)
@@ -105,7 +105,7 @@ enum MainMenu {
             item("Retirer l'image", #selector(W.removeImage)), bar,
             item("Ajouter un son…", #selector(W.insertSound), "a", [.command, .shift]), item("Écouter le son (⇧Espace)", #selector(W.playSound)),
             item("Retirer le son", #selector(W.removeSound)), item("Durée prévue…", #selector(W.setTime), "d", [.command, .shift]), bar,
-            item("Voyant", #selector(W.toggleLamp), "l"), item("Fait", #selector(W.toggleDone), "k"),
+            item("Voiler", #selector(W.toggleVeil)), item("Voyant", #selector(W.toggleLamp), "l"), item("Fait", #selector(W.toggleDone), "k"),
             item("Fiche : note, détail, attributs, lien", #selector(W.toggleNote), "i"), item("Ouvrir le lien", #selector(W.openLink), "o", [.command, .shift]),
             item("Copier l'adresse de l'idée", #selector(W.copyAddress)), bar,
             item("Replier la branche", #selector(W.toggleFold)), item("Isoler la branche", #selector(W.isolateBranch), "b", [.command, .option]),
@@ -157,6 +157,10 @@ enum MainMenu {
                 item("Texte plus grand", #selector(W.biggerText), "+", [.command, .option]), item("Texte plus petit", #selector(W.smallerText), "-", [.command, .option]), bar,
                 item("Une couleur par branche", #selector(W.colorBranches)), item("Effacer la mise en forme", #selector(W.clearLook)),
             ])),
+            sub(menu("Jeu", [
+                item("Voiler", #selector(W.toggleVeil), "e"), item("Lancer le dé, tirer au sort", #selector(W.rollDice), "r"), item("Ajouter une jauge…", #selector(W.addGauge)), bar,
+                item("Vue des joueurs", #selector(W.togglePlayers), "j", [.command, .option]), item("Montrer en grand aux joueurs", #selector(W.showBig), "m", [.command, .shift]),
+            ])),
             sub(menu("Affichage", [
                 item("Conducteur", #selector(W.toggleConductor), "p", [.command, .option]), bar,
                 item("Voir toute la carte", #selector(W.fitMap), "0"), item("Agrandir", #selector(W.zoomIn), "+"), item("Réduire", #selector(W.zoomOut), "-"), bar,
@@ -189,6 +193,9 @@ enum Tour {
             ]),
             Idea("Passer à l'antenne", [
                 Idea("Dépose un son sur une idée, ⇧Espace l'écoute"), Idea("⇧⌘D donne une durée"), Idea("⌥⌘P déroule la carte au chronomètre"),
+            ]),
+            Idea("Mener une partie", [
+                Idea("⌘E voile une branche, ⌥⌘J ouvre la vue des joueurs"), Idea("⌘R tire au sort parmi les enfants"), Idea("Un attribut « PV : 7/10 » devient une jauge"),
             ]),
             Idea("Se déplacer", [
                 Idea("Deux doigts pour glisser, pincer pour zoomer"), Idea("⌘0 cadre toute la carte"), Idea("⌘F cherche, Retour passe au suivant"),

@@ -47,6 +47,13 @@ enum Pictures {
 
 /// Les tampons. Leur nom de fichier est celui de Freeplane, pour l'aller-retour ; le dessin est le nôtre.
 enum Stamps {
+    /// L'œil barré posé sur le bord d'une idée voilée.
+    static func eye(in r: CGRect, ground: NSColor) {
+        ground.setFill(); NSBezierPath(roundedRect: r.insetBy(dx: -3, dy: -1), xRadius: 4, yRadius: 4).fill()
+        NSImage(systemSymbolName: "eye.slash.fill", accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 11, weight: .bold).applying(.init(paletteColors: [Theme.accent])))?
+            .draw(in: r, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+    }
+
     struct Stamp { var name, symbol, label: String; var color: String? }
     static let all: [Stamp] = (1...5).map { Stamp(name: "full-\($0)", symbol: "\($0).circle.fill", label: "Priorité \($0)", color: nil) }
         + [0, 25, 50, 75, 100].map { Stamp(name: "\($0)%", symbol: "", label: "Avancement \($0) %", color: nil) } + [

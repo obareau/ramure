@@ -41,7 +41,7 @@ final class MapDocument: NSDocument {
     /// La carte entière sur une page, couchée si elle est plus large que haute.
     override func printOperation(withSettings settings: [NSPrintInfo.AttributeKey: Any]) throws -> NSPrintOperation {
         controller?.settle()
-        let info = printInfo.copy() as! NSPrintInfo, r = Renderer.forExport(editor.map, night: false)
+        let info = printInfo.copy() as! NSPrintInfo, r = Renderer.forExport(editor.map.secrets > 0 ? editor.map.forPlayers : editor.map, night: false)
         info.orientation = r.area.width > r.area.height ? .landscape : .portrait
         info.horizontalPagination = .fit; info.verticalPagination = .fit
         info.topMargin = 24; info.bottomMargin = 24; info.leftMargin = 24; info.rightMargin = 24
@@ -109,7 +109,9 @@ final class MapWindow: NSWindowController, NSWindowDelegate, NSSearchFieldDelega
     private var conductor: Conductor?
     private var conducting: Bool { conductor?.superview != nil }
     private var home: URL? { (document as? NSDocument)?.fileURL?.deletingLastPathComponent() }
-    private var airKey, linkKey, styleKey, childKey, sisterKey, lampKey, doneKey, foldKey, sidesKey, noteKey, nightKey, fitKey: KeyCap!
+    private var players: Players?
+    private let tray = Tray(frame: NSRect(origin: .zero, size: Tray.size))
+    private var veilKey, diceKey, airKey, linkKey, styleKey, childKey, sisterKey, lampKey, doneKey, foldKey, sidesKey, noteKey, nightKey, fitKey: KeyCap!
 
     private final class Board: NSView {
         var arrange: (NSRect) -> Void = { _ in }
@@ -138,7 +140,7 @@ final class MapWindow: NSWindowController, NSWindowDelegate, NSSearchFieldDelega
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1240, height: 800),
                          styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         super.init(window: w)
-        w.minSize = NSSize(width: 1000, height: 560)
+        w.minSize = NSSize(width: 1050, height: 560)
         w.appearance = NSAppearance(named: .darkAqua)
         w.titlebarAppearsTransparent = true
         w.backgroundColor = NSColor(hex: 0x1B1A18)
@@ -154,13 +156,15 @@ final class MapWindow: NSWindowController, NSWindowDelegate, NSSearchFieldDelega
         doneKey = KeyCap("checkmark", "FAIT", "Marquer comme fait (⌘K)", self, #selector(toggleDone))
         linkKey = KeyCap("arrow.up.right", "RELIER", "Tirer une flèche vers une autre idée (⌘J, ou ⌥ + glisser)", self, #selector(linkIdeas))
         styleKey = KeyCap("paintpalette.fill", "STYLES", "Couleurs, formes et tampons (⌘T)", self, #selector(toggleStyles))
+        veilKey = KeyCap("eye.slash.fill", "VOILE", "Cacher la branche aux joueurs et aux exports, ou la dévoiler (⌘E)", self, #selector(toggleVeil))
+        diceKey = KeyCap("dice.fill", "DÉ", "Tirer au sort parmi les enfants, ou lancer le dé écrit dans l'idée (⌘R)", self, #selector(rollDice))
         foldKey = KeyCap("rectangle.compress.vertical", "REPLIER", "Replier ou déplier la branche (Espace)", self, #selector(toggleFold))
         sidesKey = KeyCap("arrow.left.and.right", "2 CÔTÉS", "Branches des deux côtés, ou toutes à droite", self, #selector(toggleSides))
         fitKey = KeyCap("viewfinder", "CADRER", "Voir toute la carte (⌘0)", self, #selector(fitMap))
         noteKey = KeyCap("note.text", "NOTE", "Ouvrir la fiche : note et lien (⌘I)", self, #selector(toggleNote))
         nightKey = KeyCap("moon.fill", "NUIT", "Papier noir ou ivoire", self, #selector(toggleNight))
         airKey = KeyCap("dot.radiowaves.left.and.right", "ANTENNE", "Conducteur : dérouler la carte en grand, au chronomètre (⌥⌘P)", self, #selector(toggleConductor))
-        header = Header(groups: [[childKey, sisterKey, linkKey], [lampKey, doneKey, foldKey], [sidesKey, fitKey], [styleKey, noteKey, nightKey, airKey]])
+        header = Header(groups: [[childKey, sisterKey, linkKey], [lampKey, doneKey, foldKey], [veilKey, diceKey], [sidesKey, fitKey], [styleKey, noteKey, nightKey, airKey]])
         header.search.delegate = self
         header.search.searchMenuTemplate = MainMenu.search(self)
         toolScroll.documentView = toolbox
@@ -170,7 +174,7 @@ final class MapWindow: NSWindowController, NSWindowDelegate, NSSearchFieldDelega
         toolbox.ask = { [weak self] in self?.ask($0, $1, $2, $3) }
 
         let board = Board()
-        [canvas, note, toolScroll, header].forEach { board.addSubview($0) }
+        [canvas, note, toolScroll, header, tray].forEach { board.addSubview($0) }
         board.arrange = { [weak self] b in
             guard let self else { return }
             let top: CGFloat = 60, side: CGFloat = self.noteOpen ? 300 : 0, left: CGFloat = self.stylesOpen ? Toolbox.width : 0
@@ -181,6 +185,7 @@ final class MapWindow: NSWindowController, NSWindowDelegate, NSSearchFieldDelega
             self.header.frame = NSRect(x: 0, y: 0, width: b.width, height: top)
             self.canvas.frame = NSRect(x: left, y: top, width: b.width - side - left, height: b.height - top)
             if let c = self.conductor, c.superview != nil { c.frame = b }
+            self.tray.setFrameOrigin(hide ? NSPoint(x: b.width - Tray.size.width - 16, y: b.height - Tray.size.height - 120) : NSPoint(x: left + 16, y: b.height - Tray.size.height - 16))
             self.note.isHidden = hide || !self.noteOpen
             self.note.frame = NSRect(x: b.width - side, y: top, width: 300, height: b.height - top)
         }
@@ -193,7 +198,7 @@ final class MapWindow: NSWindowController, NSWindowDelegate, NSSearchFieldDelega
         canvas.contextMenu = { MainMenu.idea() }
         canvas.arrowMenu = { MainMenu.arrow() }
         canvas.editArrow = { [weak self] _ in self?.labelArrow() }
-        editor.changed = { [weak self] in self?.canvas.reload(); self?.canvas.selectionChanged(); self?.refresh(); self?.conductor?.reload() }
+        editor.changed = { [weak self] in self?.canvas.reload(); self?.canvas.selectionChanged(); self?.refresh(); self?.conductor?.reload(); self?.mirror() }
         editor.selected = { [weak self] in self?.canvas.selectionChanged(); self?.refresh() }
         editor.finishTyping = { [weak self] in self?.canvas.commit(); self?.note.commit() }
         canvas.reload()
@@ -207,6 +212,8 @@ final class MapWindow: NSWindowController, NSWindowDelegate, NSSearchFieldDelega
     func windowWillClose(_ n: Notification) {
         toolbox.stopPicking()
         conductor?.close()
+        tray.close()
+        players?.window.close()
         if let id = Player.shared.idea, editor.map.root.find(id) != nil { Player.shared.stop() }
     }
     func windowDidResignKey(_ n: Notification) { editor.finishTyping() }
@@ -217,7 +224,7 @@ final class MapWindow: NSWindowController, NSWindowDelegate, NSSearchFieldDelega
         remember(i.id)
         ideas = 0; dones = 0
         editor.map.root.walk { ideas += 1; if $0.done { dones += 1 } }
-        lampKey.lit = i.lamp; doneKey.lit = i.done; foldKey.lit = i.folded
+        lampKey.lit = i.lamp; veilKey.lit = editor.map.isVeiled(i.id); veilKey.isEnabled = !root; doneKey.lit = i.done; foldKey.lit = i.folded
         foldKey.isEnabled = !root && !i.children.isEmpty
         sidesKey.lit = editor.map.twoSided; noteKey.lit = noteOpen; nightKey.lit = canvas.night
         styleKey.lit = stylesOpen
@@ -248,7 +255,7 @@ final class MapWindow: NSWindowController, NSWindowDelegate, NSSearchFieldDelega
     @objc func fitMap() { canvas.fit() }
     @objc func zoomIn() { canvas.zoom(by: 1.25, animated: true) }
     @objc func zoomOut() { canvas.zoom(by: 0.8, animated: true) }
-    @objc func toggleNight() { night.toggle(); canvas.night = night; refresh() }
+    @objc func toggleNight() { night.toggle(); canvas.night = night; refresh(); mirror() }
     @objc func toggleNote() {
         settle()
         noteOpen.toggle()
@@ -335,6 +342,76 @@ final class MapWindow: NSWindowController, NSWindowDelegate, NSSearchFieldDelega
         }
     }
 
+    // MARK: jeu de rôle
+
+    /// Les joueurs ne voient jamais une phrase en cours d'écriture : on attend qu'elle soit finie, et peut-être voilée.
+    private func mirror() { if !editor.isTyping { players?.update(editor.map, night: canvas.night) } }
+
+    private var here: UUID { conducting ? conductor!.step.idea.id : editor.selection }
+
+    @objc func toggleVeil() {
+        settle()
+        let ids = conducting ? [here] : editor.map.tops(Set(editor.chosen)).map(\.id)
+        guard !ids.isEmpty, ids != [editor.map.root.id] else { NSSound.beep(); return }
+        let open = ids.allSatisfy(editor.map.isVeiled)
+        editor.perform(open ? "Dévoiler" : "Voiler") { m in for id in ids { if open { m.unveil(id) } else { m.root.mutate(id) { $0.secret = true } } } }
+    }
+
+    @objc func rollDice() {
+        settle()
+        guard let i = editor.map.root.find(here) else { return }
+        var g = SystemRandomNumberGenerator()
+        guard let t = Throw.from(i, &g) else { NSSound.beep(); tray.say("Tout est déjà sorti (⌘K remet une idée en jeu)"); return }
+        let name = t.target.flatMap { editor.map.root.find($0)?.text.components(separatedBy: .newlines).joined(separator: " ") } ?? ""
+        tray.roll(t, name: name) { [weak self] in
+            guard let self, let id = t.target, self.editor.map.root.find(id) != nil else { return }
+            if self.conducting { self.conductor?.go(to: id) } else { self.canvas.go(to: id) }
+        }
+    }
+
+    @objc func togglePlayers() {
+        settle()
+        if let p = players { p.window.close(); return }
+        openPlayers()
+    }
+    @discardableResult
+    private func openPlayers() -> Players {
+        if let p = players { return p }
+        let p = Players(beside: window)
+        players = p
+        p.closed = { [weak self] in self?.players = nil }
+        p.update(editor.map, night: canvas.night)
+        // Sans prendre le clavier au MJ.
+        p.window.orderFront(nil)
+        return p
+    }
+
+    @objc func showBig() {
+        settle()
+        let id = here
+        if let p = players, p.shown == id { p.show(nil); return }
+        guard editor.map.isVeiled(id) else { openPlayers().show(id); return }
+        guard let window else { return }
+        let a = NSAlert()
+        a.messageText = "Cette idée est voilée"
+        a.informativeText = "Pour la montrer aux joueurs, il faut la dévoiler, avec sa branche et les idées qui y mènent."
+        a.addButton(withTitle: "Dévoiler et montrer"); a.addButton(withTitle: "Annuler")
+        a.beginSheetModal(for: window) { [weak self] r in
+            guard r == .alertFirstButtonReturn, let self else { return }
+            self.editor.perform("Dévoiler") { $0.unveil(id) }
+            self.openPlayers().show(id)
+        }
+    }
+
+    @objc func addGauge() {
+        settle()
+        let ids = Set(editor.chosen)
+        ask("Ajouter une jauge", "Un nom et deux nombres. Un clic à droite de la jauge monte d'un cran, à gauche descend. Jusqu'à 12, elle se dessine en crans.", "PV : 10/10") { [weak self] s in
+            guard let t = NotePanel.attributes(s).first, Gauge(t.value) != nil else { NSSound.beep(); return }
+            self?.editor.perform("Ajouter une jauge") { m in m.root.mutateAll { i, _ in if ids.contains(i.id) { i.attributes.append(t) } } }
+        }
+    }
+
     @objc func toggleConductor() {
         guard let board = window?.contentView else { return }
         if let c = conductor, c.superview != nil {
@@ -352,8 +429,11 @@ final class MapWindow: NSWindowController, NSWindowDelegate, NSSearchFieldDelega
         c.home = { [weak self] in self?.home }
         c.lost = { [weak self] in self?.findSound($0) }
         c.leave = { [weak self] in self?.toggleConductor() }
+        c.game = { [weak self] k in
+            switch k { case "d": self?.rollDice(); case "v": self?.toggleVeil(); default: self?.showBig() }
+        }
         c.frame = board.bounds
-        board.addSubview(c)
+        board.addSubview(c, positioned: .below, relativeTo: tray)
         board.needsLayout = true
         board.layoutSubtreeIfNeeded()
         c.open(branch: canvas.focus, from: editor.selection)
@@ -505,6 +585,16 @@ final class MapWindow: NSWindowController, NSWindowDelegate, NSSearchFieldDelega
     func validateMenuItem(_ m: NSMenuItem) -> Bool {
         let i = editor.current, root = i.id == editor.map.root.id
         // La carte est cachée par le conducteur : rien ne doit la modifier à l'aveugle.
+        switch m.action {
+        case #selector(toggleVeil):
+            let v = editor.map.isVeiled(here)
+            m.title = v ? "Dévoiler" : "Voiler"; m.state = v ? .on : .off
+            return here != editor.map.root.id
+        case #selector(togglePlayers): m.state = players == nil ? .off : .on; return true
+        case #selector(showBig): m.state = players?.shown == here ? .on : .off; return true
+        case #selector(rollDice): return true
+        default: break
+        }
         if conducting { m.state = m.action == #selector(toggleConductor) ? .on : .off; return m.action == #selector(toggleConductor) }
         switch m.action {
         case #selector(toggleConductor): m.state = .off
@@ -572,6 +662,7 @@ final class MapWindow: NSWindowController, NSWindowDelegate, NSSearchFieldDelega
                 case "note": ok = !i.note.isEmpty
                 case "lien": ok = !i.link.isEmpty
                 case "image": ok = i.picture != nil
+                case "voile": ok = i.secret
                 case "son": ok = i.sound != nil
                 case "duree": ok = i.time != nil
                 case "tampon": ok = !i.icons.isEmpty
@@ -638,9 +729,18 @@ final class MapWindow: NSWindowController, NSWindowDelegate, NSSearchFieldDelega
         p.allowedContentTypes = [UTType(filenameExtension: ext) ?? .data]
         p.nameFieldStringValue = (document as? NSDocument).map { ($0.displayName as NSString).deletingPathExtension } ?? "Carte"
         p.canCreateDirectories = true
+        // Une carte à secrets sort d'office en version joueurs.
+        let n = editor.map.secrets, safe = NSButton(checkboxWithTitle: "Version joueurs : sans les idées voilées (\(n)), les notes ni les sons", target: nil, action: nil)
+        safe.state = n > 0 ? .on : .off
+        if n > 0 {
+            let box = NSView(frame: NSRect(x: 0, y: 0, width: safe.fittingSize.width + 40, height: 44))
+            safe.frame = NSRect(x: 20, y: 11, width: safe.fittingSize.width, height: 22)
+            box.addSubview(safe)
+            p.accessoryView = box
+        }
         p.beginSheetModal(for: window) { [weak self] r in
             guard r == .OK, let url = p.url, let self else { return }
-            do { try Self.write(self.editor.map, ext: ext, night: self.canvas.night, to: url) } catch { NSAlert(error: error).beginSheetModal(for: window) }
+            do { try Self.write(safe.state == .on ? self.editor.map.forPlayers : self.editor.map, ext: ext, night: self.canvas.night, to: url) } catch { NSAlert(error: error).beginSheetModal(for: window) }
         }
     }
 

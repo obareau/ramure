@@ -12,6 +12,8 @@ struct Placed {
     var hidden: Int
     /// Couleur du câble, héritée du parent si l'idée n'en a pas.
     var edge: String?
+    /// Cachée aux joueurs, par elle-même ou par un parent.
+    var veiled = false
     var id: UUID { idea.id }
     /// Point de départ des câbles vers les enfants, et point d'arrivée du câble du parent.
     func out(_ f: CGRect) -> CGPoint { CGPoint(x: side > 0 ? f.maxX : f.minX, y: f.midY) }
@@ -52,9 +54,10 @@ struct Layout {
             light.children = []
             if i.folded { i.children.forEach { $0.walk { cover[$0.id] = i.id } } }
             let inherited = parent.flatMap { self[$0]?.edge }
+            let veiled = parent != nil && (light.secret || parent.flatMap { self[$0]?.veiled } == true)
             index[i.id] = nodes.count
             nodes.append(Placed(idea: light, parent: parent, depth: depth, side: side, frame: frame,
-                                hidden: i.folded ? i.count - 1 : 0, edge: light.look.edge ?? inherited))
+                                hidden: i.folded ? i.count - 1 : 0, edge: light.look.edge ?? inherited, veiled: veiled))
             bounds = bounds.union(frame)
         }
         func spread(_ kids: [Idea], under p: Idea, _ depth: Int, _ side: CGFloat, edge: CGFloat, mid: CGFloat) {

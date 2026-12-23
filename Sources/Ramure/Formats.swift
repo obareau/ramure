@@ -174,6 +174,7 @@ enum Formats {
             for n in i.icons { add("<icon BUILTIN=\"\(escape(n))\"/>\n") }
             for t in i.attributes { add("<attribute NAME=\"\(escape(t.name))\" VALUE=\"\(escape(t.value))\"/>\n") }
             // Freeplane ne connaît ni l'un ni l'autre : deux attributs les gardent, et Ramure les relit.
+            if i.secret { add("<attribute NAME=\"voile\" VALUE=\"oui\"/>\n") }
             if let s = i.seconds { add("<attribute NAME=\"durée\" VALUE=\"\(Clock.text(s))\"/>\n") }
             if let s = i.sound { add("<attribute NAME=\"son\" VALUE=\"\(escape(URL(fileURLWithPath: s.path).absoluteString))\"/>\n") }
             if let p = i.picture, let d = map.images[p.id] {
@@ -211,7 +212,7 @@ enum Formats {
             var t = escape(i.text).replacingOccurrences(of: "&#10;", with: "<br>")
             let u = i.link.lowercased()
             if u.hasPrefix("http://") || u.hasPrefix("https://") || u.hasPrefix("mailto:") || i.link.hasPrefix("#") { t = "<a href=\"\(escape(i.link))\">\(t)</a>" }
-            var o = "<li id=\"\(i.id.uuidString)\">" + (i.lamp ? "<b class=\"v\">●</b> " : "") + i.icons.map { "<small>[\(escape(Stamps.label($0)))]</small> " }.joined()
+            var o = "<li id=\"\(i.id.uuidString)\">" + (i.secret ? "<small>[voilé]</small> " : "") + (i.lamp ? "<b class=\"v\">●</b> " : "") + i.icons.map { "<small>[\(escape(Stamps.label($0)))]</small> " }.joined()
                 + "<span\(css.isEmpty ? "" : " style=\"\(css)\"")>\(t)</span>"
             if let p = i.picture, let d = map.images[p.id] {
                 o += "<br><img alt=\"\" width=\"\(Int(p.width))\" src=\"data:image/\(Pictures.ext(d) == "jpg" ? "jpeg" : Pictures.ext(d));base64,\(d.base64EncodedString())\">"
@@ -264,6 +265,7 @@ enum Formats {
             root.mutateAll { i, _ in
                 i.picture = pictures[i.id]
                 i.attributes.removeAll { a in
+                    if a.name == "voile", a.value == "oui" { i.secret = true; return true }
                     if a.name == "durée", i.seconds == nil, let s = Clock.parse(a.value) { i.seconds = s; return true }
                     if a.name == "son", i.sound == nil, let u = URL(string: a.value), let s = Sounds.load(u) { i.sound = s; return true }
                     return false

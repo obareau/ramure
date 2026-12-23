@@ -17,7 +17,9 @@ struct Renderer {
     }
 
     /// Où tombe chaque morceau d'une idée, depuis le coin haut gauche de son cadre (sans la bande tramée).
-    struct Parts { var size = CGSize.zero, picture = CGRect.zero, marks = CGPoint.zero, text = CGRect.zero, detail = CGRect.zero, table = CGRect.zero, trail = CGPoint.zero, wave = CGRect.zero }
+    struct Parts { var size = CGSize.zero, picture = CGRect.zero, marks = CGPoint.zero, text = CGRect.zero, detail = CGRect.zero, table = CGRect.zero, trail = CGPoint.zero, wave = CGRect.zero, rows: [Row] = [] }
+    /// Une ligne d'attribut, et sa jauge si sa valeur en est une.
+    struct Row { var text: CGRect, gauge: CGRect? }
     private struct Key: Hashable {
         var text, detail: String, level: Int, icons: Int, lamp, note, link: Bool, look: Look, picture: Picture?, table: [Attribute], time: Double?, sound: Bool
     }
@@ -36,7 +38,7 @@ struct Renderer {
         return a
     }
 
-    private static func table(_ i: Idea) -> String { i.attributes.map { "\($0.name) : \($0.value)" }.joined(separator: "\n") }
+    private static func line(_ t: Attribute) -> String { t.name.isEmpty ? t.value : "\(t.name) : \(t.value)" }
     private static func placeholder(_ i: Idea) -> String { i.text.isEmpty && i.picture == nil ? "Idée" : i.text }
 
     /// La bande tramée n'habille que les boîtiers du centre et des branches principales.
@@ -58,7 +60,13 @@ struct Renderer {
         t.width = max(t.width, 14)
         t.height = max(t.height, i.picture == nil ? 14 : 2)
         if i.text.hasSuffix("\n") { t.height += fontSize(i, depth) * 1.3 }
-        let d = measure(i.detail, small: true), a = measure(table(i), small: true)
+        let d = measure(i.detail, small: true)
+        var a = CGSize.zero, rows: [Row] = []
+        for t in i.attributes {
+            let s = measure(line(t), small: true), g = Gauge(t.value) == nil ? nil : CGRect(x: s.width + 8, y: a.height + s.height / 2 - 4.5, width: 64, height: 9)
+            rows.append(Row(text: CGRect(x: 0, y: a.height, width: s.width, height: s.height), gauge: g))
+            a = CGSize(width: max(a.width, s.width + (g == nil ? 0 : 72)), height: a.height + s.height + 2)
+        }
         let round: CGFloat = i.look.shape == .capsule || i.look.shape == .hexagon ? 9 : 0
         let boxed = i.look.shape != nil && i.look.shape != .bare || i.look.fill != nil
         let padX = max(st.padX, boxed ? 10 : 0) + round, padY = max(st.padY, boxed ? 6 : 0)
@@ -74,7 +82,7 @@ struct Renderer {
         y += row
         if i.sound != nil { p.wave = CGRect(x: padX, y: y + 5, width: inner, height: 20); y += 25 }
         if d.height > 0 { p.detail = CGRect(x: padX, y: y + 3, width: d.width, height: d.height); y += d.height + 3 }
-        if a.height > 0 { p.table = CGRect(x: padX, y: y + 6, width: a.width, height: a.height); y += a.height + 6 }
+        if a.height > 0 { p.table = CGRect(x: padX, y: y + 6, width: a.width, height: a.height); p.rows = rows; y += a.height + 6 }
         p.size = CGSize(width: inner + padX * 2 + strip(i, depth) * (depth == 0 ? 2 : 1), height: y + padY)
         cache[key] = p
         return p
@@ -98,6 +106,15 @@ struct Renderer {
     }
 
     static func waveRect(_ n: Placed, _ f: CGRect) -> CGRect { let o = shift(n, f); return parts(n.idea, n.depth).wave.offsetBy(dx: o.x, dy: o.y) }
+    /// L'attribut dont la jauge est sous `m`, et le sens du clic : moitié gauche −1, moitié droite +1.
+    static func gauge(at m: CGPoint, _ n: Placed, _ f: CGRect) -> (index: Int, step: Int)? {
+        let p = parts(n.idea, n.depth), o = shift(n, f)
+        for (k, r) in p.rows.enumerated() {
+            guard let g = r.gauge?.offsetBy(dx: o.x + p.table.minX, dy: o.y + p.table.minY), g.insetBy(dx: -2, dy: -3).contains(m) else { continue }
+            return (k, m.x < g.midX ? -1 : 1)
+        }
+        return nil
+    }
     private static let chipType: [NSAttributedString.Key: Any] = [.font: Theme.mono(9.5, bold: true)]
     private static func chipWidth(_ s: Double) -> CGFloat { ceil((Clock.text(s) as NSString).size(withAttributes: chipType).width) + 9 }
 
@@ -378,7 +395,19 @@ struct Renderer {
         if !i.attributes.isEmpty {
             let r = parts.table.offsetBy(dx: o.x, dy: o.y)
             fill(CGPath(rect: CGRect(x: r.minX, y: r.minY - 3, width: r.width, height: 0.8), transform: nil), full.withAlphaComponent(0.35))
-            write(Self.table(i), r, small: true, full.withAlphaComponent(0.72))
+            for (t, row) in zip(i.attributes, parts.rows) {
+                write(Self.line(t), row.text.offsetBy(dx: r.minX, dy: r.minY), small: true, full.withAlphaComponent(0.72))
+                guard let g = row.gauge?.offsetBy(dx: r.minX, dy: r.minY), let v = Gauge(t.value) else { continue }
+                c.setLineWidth(0.8); c.setStrokeColor(full.withAlphaComponent(0.55).cgColor)
+                // Peu de crans : un segment chacun, comme une horloge de menace. Beaucoup : une barre pleine.
+                let n = v.top <= 12 ? v.top : 1, w = g.width / CGFloat(n)
+                for k in 0..<n {
+                    let cell = CGRect(x: g.minX + CGFloat(k) * w, y: g.minY, width: w - (n > 1 ? 1.5 : 0), height: g.height)
+                    let part = n > 1 ? (k < v.now ? 1 : 0) : CGFloat(v.now) / CGFloat(v.top)
+                    if part > 0 { fill(CGPath(rect: CGRect(x: cell.minX, y: cell.minY, width: cell.width * part, height: cell.height), transform: nil), Theme.accent) }
+                    c.stroke(cell)
+                }
+            }
         }
         var x = o.x + parts.marks.x
         let my = o.y + parts.marks.y
@@ -423,6 +452,20 @@ struct Renderer {
             var a = Self.chipType
             a[.foregroundColor] = full.withAlphaComponent(0.85)
             (Clock.text(s) as NSString).draw(at: CGPoint(x: r.minX + 4.5, y: r.minY + 1.5), withAttributes: a)
+        }
+        if n.veiled {
+            // Le voile : des hachures et un liseré coupé, sans gêner la lecture.
+            c.saveGState()
+            c.addPath(shape); c.clip()
+            c.setStrokeColor(full.withAlphaComponent(0.2).cgColor); c.setLineWidth(1.6)
+            var x = f.minX - f.height
+            while x < f.maxX { c.move(to: CGPoint(x: x, y: f.maxY)); c.addLine(to: CGPoint(x: x + f.height, y: f.minY)); x += 7 }
+            c.strokePath()
+            c.restoreGState()
+            c.addPath(Self.outline(n, f.insetBy(dx: -1, dy: -1)))
+            c.setStrokeColor(full.withAlphaComponent(ground == nil || n.depth == 1 ? 0.45 : 0.7).cgColor); c.setLineWidth(1.4); c.setLineDash(phase: 0, lengths: [5, 4]); c.strokePath()
+            c.setLineDash(phase: 0, lengths: [])
+            if i.secret, scale > 0.3 { Stamps.eye(in: CGRect(x: f.midX - 8, y: f.minY - 9, width: 17, height: 13), ground: palette.paper) }
         }
         if isSel {
             c.addPath(Self.outline(n, f.insetBy(dx: -3.5, dy: -3.5)))
