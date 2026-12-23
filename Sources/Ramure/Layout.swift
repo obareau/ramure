@@ -10,6 +10,8 @@ struct Placed {
     var frame: CGRect
     /// Idées cachées dessous quand la branche est repliée.
     var hidden: Int
+    /// Couleur du câble, héritée du parent si l'idée n'en a pas.
+    var edge: String?
     var id: UUID { idea.id }
     /// Point de départ des câbles vers les enfants, et point d'arrivée du câble du parent.
     func out(_ f: CGRect) -> CGPoint { CGPoint(x: side > 0 ? f.maxX : f.minX, y: f.midY) }
@@ -20,6 +22,9 @@ struct Layout {
     private(set) var nodes: [Placed] = []
     private(set) var index: [UUID: Int] = [:]
     private(set) var bounds = CGRect.zero
+    /// Pour chaque idée repliée, celle qui la cache : une flèche s'y accroche.
+    private(set) var cover: [UUID: UUID] = [:]
+    static let cloudPad: CGFloat = 14
 
     subscript(_ id: UUID) -> Placed? { index[id].map { nodes[$0] } }
 
@@ -33,19 +38,23 @@ struct Layout {
         func block(_ kids: [Idea], _ depth: Int) -> CGFloat {
             kids.reduce(0) { $0 + measure($1, depth + 1) } + CGFloat(max(0, kids.count - 1)) * Self.gapY(depth)
         }
+        /// L'idée avec son habit réel, style compris.
+        func dressed(_ i: Idea) -> Idea { var c = i; c.look = map.look(of: i); return c }
         func measure(_ i: Idea, _ depth: Int) -> CGFloat {
-            let s = size(i, depth)
+            let s = size(dressed(i), depth)
             sizes[i.id] = s
-            let h = max(s.height, i.folded ? 0 : block(i.children, depth))
+            let h = max(s.height, i.folded ? 0 : block(i.children, depth)) + (i.cloud == nil ? 0 : Self.cloudPad * 2)
             heights[i.id] = h
             return h
         }
         func add(_ i: Idea, _ parent: UUID?, _ depth: Int, _ side: CGFloat, _ frame: CGRect) {
-            var light = i
+            var light = dressed(i)
             light.children = []
+            if i.folded { i.children.forEach { $0.walk { cover[$0.id] = i.id } } }
+            let inherited = parent.flatMap { self[$0]?.edge }
             index[i.id] = nodes.count
             nodes.append(Placed(idea: light, parent: parent, depth: depth, side: side, frame: frame,
-                                hidden: i.folded ? i.count - 1 : 0))
+                                hidden: i.folded ? i.count - 1 : 0, edge: light.look.edge ?? inherited))
             bounds = bounds.union(frame)
         }
         func spread(_ kids: [Idea], under p: Idea, _ depth: Int, _ side: CGFloat, edge: CGFloat, mid: CGFloat) {
@@ -59,7 +68,7 @@ struct Layout {
                 y += h + Self.gapY(depth)
             }
         }
-        let root = map.root, s = size(root, 0)
+        let root = map.root, s = size(dressed(root), 0)
         sizes[root.id] = s
         let f = CGRect(x: -s.width / 2, y: -s.height / 2, width: s.width, height: s.height)
         bounds = f

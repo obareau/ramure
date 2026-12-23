@@ -69,17 +69,51 @@ enum MainMenu {
     private static var bar: NSMenuItem { .separator() }
     private static func arrow(_ c: Int) -> String { String(UnicodeScalar(c)!) }
 
+    private static func colors(_ a: Selector) -> NSMenu {
+        let none = item("Couleur de la carte", a)
+        return menu("Couleur", [none, bar] + Inks.all.map { ink in
+            let i = item(ink.name, a)
+            i.representedObject = ink.css
+            i.image = NSImage(size: NSSize(width: 14, height: 14), flipped: false) { r in NSColor(css: ink.css)!.setFill(); NSBezierPath(ovalIn: r.insetBy(dx: 1, dy: 1)).fill(); return true }
+            return i
+        })
+    }
+
+    /// Clic droit sur une flèche.
+    static func arrow() -> NSMenu {
+        menu("Flèche", [item("Texte…", #selector(W.labelArrow)), item("Inverser", #selector(W.reverseArrow)), item("Double sens", #selector(W.bothArrow)),
+                        sub(colors(#selector(W.colorArrow(_:)))), bar, item("Supprimer la flèche", #selector(W.deleteArrow))])
+    }
+
+    /// Menu de la loupe : filtre et critères.
+    static func search(_ w: MapWindow) -> NSMenu {
+        let f = item("N'afficher que les résultats", #selector(W.toggleFilter))
+        let tokens = [("Faites", "#fait"), ("À faire", "#afaire"), ("Voyant allumé", "#voyant"), ("Avec note", "#note"), ("Avec lien", "#lien"), ("Avec image", "#image"), ("Avec son", "#son"), ("Avec durée", "#durée"), ("Avec tampon", "#tampon")].map { t -> NSMenuItem in
+            let i = item(t.0, #selector(W.addToken(_:))); i.representedObject = t.1; return i
+        }
+        let m = menu("Chercher", [f, bar] + tokens)
+        m.items.forEach { $0.target = w }
+        return m
+    }
+
     /// Le menu « Idée », aussi servi au clic droit.
     static func idea() -> NSMenu {
         menu("Idée", [
             item("Ajouter un enfant (Tab)", #selector(W.addChild)), item("Ajouter une sœur (Retour)", #selector(W.addSister)),
             item("Modifier le texte", #selector(W.editIdea), "\r"), item("Dupliquer la branche", #selector(W.duplicateIdea), "d"), bar,
+            item("Relier par une flèche", #selector(W.linkIdeas), "j"), item("Ajouter une image…", #selector(W.insertImage), "i", [.command, .shift]),
+            item("Retirer l'image", #selector(W.removeImage)), bar,
+            item("Ajouter un son…", #selector(W.insertSound), "a", [.command, .shift]), item("Écouter le son (⇧Espace)", #selector(W.playSound)),
+            item("Retirer le son", #selector(W.removeSound)), item("Durée prévue…", #selector(W.setTime), "d", [.command, .shift]), bar,
             item("Voyant", #selector(W.toggleLamp), "l"), item("Fait", #selector(W.toggleDone), "k"),
-            item("Note et lien", #selector(W.toggleNote), "i"), item("Ouvrir le lien", #selector(W.openLink), "o", [.command, .shift]), bar,
-            item("Replier la branche", #selector(W.toggleFold)),
+            item("Fiche : note, détail, attributs, lien", #selector(W.toggleNote), "i"), item("Ouvrir le lien", #selector(W.openLink), "o", [.command, .shift]),
+            item("Copier l'adresse de l'idée", #selector(W.copyAddress)), bar,
+            item("Replier la branche", #selector(W.toggleFold)), item("Isoler la branche", #selector(W.isolateBranch), "b", [.command, .option]),
+            item("Ouvrir la branche dans une nouvelle carte", #selector(W.branchToMap)), bar,
             item("Monter", #selector(W.moveUp2), arrow(NSUpArrowFunctionKey)), item("Descendre", #selector(W.moveDown2), arrow(NSDownArrowFunctionKey)),
             item("Déplacer vers la gauche", #selector(W.moveLeft2), arrow(NSLeftArrowFunctionKey)),
-            item("Déplacer vers la droite", #selector(W.moveRight2), arrow(NSRightArrowFunctionKey)), bar,
+            item("Déplacer vers la droite", #selector(W.moveRight2), arrow(NSRightArrowFunctionKey)),
+            item("Trier les enfants", #selector(W.sortChildren)), item("Scinder par lignes", #selector(W.splitIdea)), item("Fusionner les idées choisies", #selector(W.joinIdeas)), bar,
             item("Supprimer", #selector(NSText.delete(_:))),
         ])
     }
@@ -87,7 +121,7 @@ enum MainMenu {
     static func build(_ d: AppDelegate) -> NSMenu {
         let recent = NSMenu(title: "Ouvrir l'élément récent")
         recent.delegate = d
-        let exports = menu("Exporter", [("PDF…", "pdf"), ("Image PNG…", "png"), ("Markdown…", "md"), ("Freeplane (.mm)…", "mm"), ("OPML…", "opml")].map {
+        let exports = menu("Exporter", [("PDF…", "pdf"), ("Image PNG…", "png"), ("Page web…", "html"), ("Markdown…", "md"), ("Texte indenté…", "txt"), ("Freeplane (.mm)…", "mm"), ("OPML…", "opml")].map {
             let i = item($0.0, #selector(W.export(_:))); i.representedObject = $0.1; return i
         })
         let open = item("Ouvrir…", #selector(AppDelegate.openAny), "o"), tour = item("Carte de découverte", #selector(AppDelegate.showTour))
@@ -109,16 +143,24 @@ enum MainMenu {
                 item("Nouvelle carte", #selector(NSDocumentController.newDocument(_:)), "n"), open, sub(recent), bar,
                 item("Fermer", #selector(NSWindow.performClose(_:)), "w"), item("Enregistrer…", #selector(NSDocument.save(_:)), "s"),
                 item("Dupliquer", #selector(NSDocument.duplicate(_:)), "s", [.command, .shift]), item("Renommer…", #selector(NSDocument.rename(_:))),
-                item("Déplacer vers…", #selector(NSDocument.move(_:))), item("Revenir à la version enregistrée", #selector(NSDocument.revertToSaved(_:))), bar, sub(exports),
+                item("Déplacer vers…", #selector(NSDocument.move(_:))), item("Revenir à la version enregistrée", #selector(NSDocument.revertToSaved(_:))), bar, sub(exports), item("Imprimer…", #selector(NSDocument.printDocument(_:)), "p"),
             ])),
             sub(menu("Édition", [
                 item("Annuler", Selector(("undo:")), "z"), item("Rétablir", Selector(("redo:")), "z", [.command, .shift]), bar,
                 item("Couper", #selector(NSText.cut(_:)), "x"), item("Copier", #selector(NSText.copy(_:)), "c"), item("Coller", #selector(NSText.paste(_:)), "v"),
                 item("Tout sélectionner", #selector(NSText.selectAll(_:)), "a"), bar, item("Chercher", #selector(W.startSearch), "f"),
+                item("N'afficher que les résultats", #selector(W.toggleFilter), "f", [.command, .option]), item("Remplacer…", #selector(W.replaceText), "f", [.command, .shift]),
             ])),
             sub(idea()),
+            sub(menu("Style", [
+                item("Boîte à styles", #selector(W.toggleStyles), "t"), bar, item("Gras", #selector(W.toggleBold2), "b"),
+                item("Texte plus grand", #selector(W.biggerText), "+", [.command, .option]), item("Texte plus petit", #selector(W.smallerText), "-", [.command, .option]), bar,
+                item("Une couleur par branche", #selector(W.colorBranches)), item("Effacer la mise en forme", #selector(W.clearLook)),
+            ])),
             sub(menu("Affichage", [
+                item("Conducteur", #selector(W.toggleConductor), "p", [.command, .option]), bar,
                 item("Voir toute la carte", #selector(W.fitMap), "0"), item("Agrandir", #selector(W.zoomIn), "+"), item("Réduire", #selector(W.zoomOut), "-"), bar,
+                item("Idée précédente", #selector(W.goBack), "["), item("Idée suivante", #selector(W.goForward), "]"), bar,
             ] + levels + [bar, item("Branches des deux côtés", #selector(W.toggleSides)), item("Papier de nuit", #selector(W.toggleNight), "n", [.command, .option]), bar,
                           item("Plein écran", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control])])),
             sub(window), sub(menu("Aide", [tour])),
@@ -135,12 +177,18 @@ enum Tour {
                 Idea("Taper remplace, F2 modifie", [Idea("Échap abandonne"), Idea("⇧ Retour va à la ligne")]),
             ]),
             Idea("Ranger", [
-                Idea("Glisser une idée emporte toute sa branche"), Idea("⌘ + flèches la déplacent au clavier"),
+                Idea("Glisser une idée emporte toute sa branche"), Idea("⌘ + clic en choisit plusieurs, ⇧ + glisser les entoure"),
                 Idea("Espace replie la branche", [Idea("⌘1 ⌘2 ⌘3 règlent la profondeur")]),
             ]),
             Idea("Marquer", [
                 Idea("Le voyant dit « important »", lamp: true), Idea("Une idée faite se raye", done: true),
                 Idea("Chaque idée a sa note", note: "Ouvre la fiche avec ⌘I.\n\nIci tu peux écrire long, la carte reste lisible."),
+            ]),
+            Idea("Habiller", [
+                Idea("⌘T ouvre la boîte à styles"), Idea("⌘J tire une flèche vers une autre idée"), Idea("Glisse ou colle une image sur une idée"),
+            ]),
+            Idea("Passer à l'antenne", [
+                Idea("Dépose un son sur une idée, ⇧Espace l'écoute"), Idea("⇧⌘D donne une durée"), Idea("⌥⌘P déroule la carte au chronomètre"),
             ]),
             Idea("Se déplacer", [
                 Idea("Deux doigts pour glisser, pincer pour zoomer"), Idea("⌘0 cadre toute la carte"), Idea("⌘F cherche, Retour passe au suivant"),

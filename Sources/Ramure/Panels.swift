@@ -137,7 +137,7 @@ final class Header: NSView {
     }
 }
 
-/// Fiche de l'idée choisie : une feuille lignée pour la note, une ligne pour le lien.
+/// Fiche de l'idée choisie : note, détail affiché sous le texte, attributs, lien.
 final class NotePanel: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     private final class Sheet: NSTextView {
         override func drawBackground(in r: NSRect) {
@@ -147,12 +147,18 @@ final class NotePanel: NSView, NSTextViewDelegate, NSTextFieldDelegate {
             while y < bounds.maxY { NSRect(x: 0, y: y, width: bounds.width, height: 1).fill(); y += 19 }
         }
     }
+    /// Une feuille : ce qu'elle lit dans l'idée, ce qu'elle y écrit.
+    private struct Page {
+        var title: String, undo: String, text = Sheet(frame: NSRect(x: 0, y: 0, width: 200, height: 60)), scroll = NSScrollView()
+        var get: (Idea) -> String, set: (inout Idea, String) -> Void
+    }
+
     let editor: Editor
     private let title = NSTextField(wrappingLabelWithString: "")
-    private let scroll = NSScrollView(), text = Sheet(frame: NSRect(x: 0, y: 0, width: 200, height: 200))
-    private let link = NSTextField()
+    private let link = NSTextField(), time = NSTextField()
+    private var pages: [Page] = []
     private let undo = UndoManager()
-    private var target: UUID?, typing = false
+    private var target: UUID?, typing: Int?
 
     init(editor: Editor) {
         self.editor = editor
@@ -161,7 +167,41 @@ final class NotePanel: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         title.textColor = Theme.cream
         title.maximumNumberOfLines = 2
         title.cell?.truncatesLastVisibleLine = true
-        let p = NSMutableParagraphStyle()
+        pages = [
+            Page(title: "NOTE", undo: "Écrire la note", get: { $0.note }, set: { $0.note = $1 }),
+            Page(title: "DÉTAIL", undo: "Écrire le détail", get: { $0.detail }, set: { $0.detail = $1 }),
+            Page(title: "ATTRIBUTS", undo: "Écrire les attributs", get: { $0.attributes.map { $0.value.isEmpty ? $0.name : "\($0.name) : \($0.value)" }.joined(separator: "\n") },
+                 set: { $0.attributes = Self.attributes($1) }),
+        ]
+        for p in pages { style(p); addSubview(p.scroll) }
+        pages[1].text.toolTip = "Affiché en petit sous l'idée"
+        pages[2].text.toolTip = "Un par ligne, « nom : valeur »"
+        link.placeholderString = "https://… ou adresse d'une idée"
+        link.font = .systemFont(ofSize: 11.5)
+        link.delegate = self
+        link.cell?.usesSingleLineMode = true
+        link.setAccessibilityLabel("Lien")
+        time.font = Theme.mono(11.5)
+        time.delegate = self
+        time.cell?.usesSingleLineMode = true
+        time.toolTip = "3 = trois minutes, 3:20, 90s, 1h15. Sur un parent, vaut pour toute la branche."
+        time.setAccessibilityLabel("Durée")
+        [title, link, time].forEach(addSubview)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override var isFlipped: Bool { true }
+
+    static func attributes(_ s: String) -> [Attribute] {
+        s.components(separatedBy: .newlines).compactMap { l in
+            let l = l.trimmingCharacters(in: .whitespaces)
+            guard !l.isEmpty else { return nil }
+            guard let k = l.firstIndex(of: ":") else { return Attribute(name: l, value: "") }
+            return Attribute(name: l[..<k].trimmingCharacters(in: .whitespaces), value: l[l.index(after: k)...].trimmingCharacters(in: .whitespaces))
+        }
+    }
+
+    private func style(_ page: Page) {
+        let text = page.text, scroll = page.scroll, p = NSMutableParagraphStyle()
         p.minimumLineHeight = 19; p.maximumLineHeight = 19
         text.delegate = self
         text.isRichText = false
@@ -173,65 +213,69 @@ final class NotePanel: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         text.selectedTextAttributes = [.backgroundColor: Theme.accent.withAlphaComponent(0.35)]
         text.defaultParagraphStyle = p
         text.typingAttributes = [.font: Theme.mono(12), .foregroundColor: NSColor(hex: 0x171512), .paragraphStyle: p]
-        text.textContainerInset = NSSize(width: 10, height: 10)
+        text.textContainerInset = NSSize(width: 10, height: 6)
         text.isVerticallyResizable = true
         text.autoresizingMask = .width
         text.maxSize = NSSize(width: 10000, height: 1e7)
         text.textContainer?.widthTracksTextView = true
-        text.setAccessibilityLabel("Note")
+        text.setAccessibilityLabel(page.title.capitalized)
         scroll.documentView = text
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.appearance = NSAppearance(named: .aqua)
         scroll.wantsLayer = true
         scroll.layer?.cornerRadius = 4
-        link.placeholderString = "https://…"
-        link.font = Theme.mono(11)
-        link.delegate = self
-        link.cell?.usesSingleLineMode = true
-        link.setAccessibilityLabel("Lien")
-        [title, scroll, link].forEach(addSubview)
     }
-    required init?(coder: NSCoder) { fatalError() }
-    override var isFlipped: Bool { true }
+
+    private let small: CGFloat = 70
+    private func top(_ k: Int) -> CGFloat {
+        // La note prend la place libre ; le reste est ancré en bas.
+        k == 0 ? 82 : bounds.height - 66 - CGFloat(pages.count - k) * (small + 28) + 22
+    }
 
     override func layout() {
         super.layout()
         let w = bounds.width - 32
-        title.frame = NSRect(x: 16, y: 38, width: w, height: 34)
-        scroll.frame = NSRect(x: 16, y: 82, width: w, height: max(60, bounds.height - 82 - 76))
-        text.minSize = NSSize(width: 0, height: scroll.contentSize.height)
-        text.frame.size = NSSize(width: scroll.contentSize.width, height: max(text.frame.height, scroll.contentSize.height))
-        link.frame = NSRect(x: 16, y: bounds.height - 40, width: w, height: 24)
+        title.frame = NSRect(x: 16, y: 34, width: w, height: 36)
+        for (k, p) in pages.enumerated() {
+            p.scroll.frame = NSRect(x: 16, y: top(k), width: w, height: k == 0 ? max(40, top(1) - 34 - top(0)) : small)
+            p.text.minSize = NSSize(width: 0, height: p.scroll.contentSize.height)
+            p.text.frame.size = NSSize(width: p.scroll.contentSize.width, height: max(p.text.frame.height, p.scroll.contentSize.height))
+        }
+        link.frame = NSRect(x: 16, y: bounds.height - 38, width: w - 86, height: 24)
+        time.frame = NSRect(x: 16 + w - 78, y: bounds.height - 38, width: 78, height: 24)
     }
 
     override func draw(_ r: NSRect) {
         Theme.panel.setFill(); bounds.fill()
         NSColor(hex: 0x000000).setFill(); NSRect(x: 0, y: 0, width: 1, height: bounds.height).fill()
         let a: [NSAttributedString.Key: Any] = [.font: Theme.mono(9, bold: true), .foregroundColor: Theme.accent, .kern: 5]
-        ("NOTE" as NSString).draw(at: NSPoint(x: 16, y: 18), withAttributes: a)
-        ("LIEN" as NSString).draw(at: NSPoint(x: 16, y: bounds.height - 60), withAttributes: a)
+        for (k, p) in pages.enumerated() { (p.title as NSString).draw(at: NSPoint(x: 16, y: k == 0 ? 16 : top(k) - 17), withAttributes: a) }
+        ("LIEN" as NSString).draw(at: NSPoint(x: 16, y: bounds.height - 55), withAttributes: a)
+        ("DURÉE" as NSString).draw(at: NSPoint(x: bounds.width - 94, y: bounds.height - 55), withAttributes: a)
     }
 
     func refresh() {
-        guard !typing else { return }
+        guard typing == nil else { return }
         let i = editor.current
         title.stringValue = i.text.isEmpty ? "Idée" : i.text
-        if text.string != i.note {
-            text.string = i.note
-            text.textStorage?.setAttributes(text.typingAttributes, range: NSRange(location: 0, length: (i.note as NSString).length))
+        for p in pages where p.text.string != p.get(i) {
+            p.text.string = p.get(i)
+            p.text.textStorage?.setAttributes(p.text.typingAttributes, range: NSRange(location: 0, length: (p.text.string as NSString).length))
         }
         if link.currentEditor() == nil || target != i.id { link.stringValue = i.link }
+        if time.currentEditor() == nil || target != i.id { time.stringValue = i.seconds.map(Clock.text) ?? "" }
+        time.placeholderString = i.sound.map { Clock.text($0.seconds) } ?? "0:00"
         if target != i.id { undo.removeAllActions(); target = i.id }
     }
 
-    func focus() { window?.makeFirstResponder(text) }
+    func focus() { window?.makeFirstResponder(pages[0].text) }
 
     func textDidChange(_ n: Notification) {
-        guard let target else { return }
-        let s = text.string
-        typing = true
-        editor.type { $0.root.mutate(target) { $0.note = s } }
+        guard let target, let k = pages.firstIndex(where: { $0.text === n.object as? NSTextView }) else { return }
+        let p = pages[k], s = p.text.string
+        typing = k
+        editor.type { $0.root.mutate(target) { p.set(&$0, s) } }
     }
     func textDidEndEditing(_ n: Notification) { commit() }
     func undoManager(for view: NSTextView) -> UndoManager? { undo }
@@ -242,9 +286,9 @@ final class NotePanel: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     }
 
     func commit() {
-        guard typing else { return }
-        typing = false
-        editor.endTyping("Écrire la note")
+        guard let k = typing else { return }
+        typing = nil
+        editor.endTyping(pages[k].undo)
     }
 
     func controlTextDidEndEditing(_ n: Notification) { commitLink() }
@@ -254,5 +298,10 @@ final class NotePanel: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         guard let target else { return }
         let s = link.stringValue.trimmingCharacters(in: .whitespaces)
         editor.perform("Changer le lien") { $0.root.mutate(target) { $0.link = s } }
+        let t = time.stringValue.trimmingCharacters(in: .whitespaces), v = Clock.parse(t)
+        let now = editor.map.root.find(target)?.seconds
+        if !t.isEmpty, t != "0", v == nil { NSSound.beep() }
+        else if t != (now.map(Clock.text) ?? "") { editor.perform("Changer la durée") { $0.root.mutate(target) { $0.seconds = v } } }
+        time.stringValue = editor.map.root.find(target)?.seconds.map(Clock.text) ?? ""
     }
 }

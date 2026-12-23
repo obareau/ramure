@@ -1,5 +1,38 @@
 import Foundation
 
+/// L'habit d'une idée. Un champ vide laisse décider le style, puis la carte.
+struct Look: Codable, Equatable, Hashable {
+    enum Shape: String, Codable, CaseIterable { case bare, card, rect, capsule, hexagon }
+    /// Couleurs « #RRGGBB » : texte, fond, câble (le câble se transmet aux enfants).
+    var ink, fill, edge: String?
+    var shape: Shape?
+    var bold, italic: Bool?
+    var size: Double?
+
+    var isEmpty: Bool { self == Look() }
+    /// Cet habit posé par-dessus un autre.
+    func over(_ b: Look) -> Look {
+        Look(ink: ink ?? b.ink, fill: fill ?? b.fill, edge: edge ?? b.edge, shape: shape ?? b.shape,
+             bold: bold ?? b.bold, italic: italic ?? b.italic, size: size ?? b.size)
+    }
+}
+
+/// Image affichée dans une idée ; les octets sont dans `MindMap.images`.
+struct Picture: Codable, Equatable, Hashable { var id: String; var width, height: Double }
+/// Un fichier son lié à une idée. Il reste à sa place sur le disque ; `mark` le suit s'il est déplacé.
+struct Sound: Codable, Equatable, Hashable { var path, name: String; var seconds: Double; var mark: Data?; var wave: Data? }
+struct Attribute: Codable, Equatable, Hashable { var name, value: String }
+struct NamedStyle: Codable, Equatable { var name: String; var look: Look }
+
+/// Flèche entre deux idées, hors de l'arbre.
+struct Arrow: Codable, Equatable {
+    var id = UUID()
+    var from, to: UUID
+    var label = ""
+    var both = false
+    var color: String?
+}
+
 /// Une idée et tout ce qui en part. Type valeur : annuler, c'est remettre l'ancienne carte.
 struct Idea: Codable, Equatable {
     var id = UUID()
@@ -12,12 +45,25 @@ struct Idea: Codable, Equatable {
     /// Côté de la carte (−1 gauche, 1 droite), seulement pour les enfants du centre.
     var side: Int?
     var children: [Idea] = []
+    var detail = ""
+    var icons: [String] = []
+    var attributes: [Attribute] = []
+    var picture: Picture?
+    var sound: Sound?
+    /// Durée prévue, en secondes ; sur un parent, elle vaut pour toute la branche.
+    var seconds: Double?
+    var cloud: String?
+    var style: String?
+    var look = Look()
+
+    /// Durée affichée : celle qu'on a prévue, sinon celle du son.
+    var time: Double? { seconds ?? sound?.seconds }
 
     init(_ text: String = "", note: String = "", lamp: Bool = false, done: Bool = false, _ children: [Idea] = []) {
         self.text = text; self.note = note; self.lamp = lamp; self.done = done; self.children = children
     }
 
-    private enum Key: String, CodingKey { case id, text, note, link, lamp, done, folded, side, children }
+    private enum Key: String, CodingKey { case id, text, note, link, lamp, done, folded, side, children, detail, icons, attributes, picture, sound, seconds, cloud, style, look }
 
     /// Tolérant : un champ absent prend sa valeur par défaut. Tout nouveau champ doit être ajouté ici.
     init(from d: Decoder) throws {
@@ -31,6 +77,15 @@ struct Idea: Codable, Equatable {
         folded = try c.decodeIfPresent(Bool.self, forKey: .folded) ?? false
         side = try c.decodeIfPresent(Int.self, forKey: .side)
         children = try c.decodeIfPresent([Idea].self, forKey: .children) ?? []
+        detail = try c.decodeIfPresent(String.self, forKey: .detail) ?? ""
+        icons = try c.decodeIfPresent([String].self, forKey: .icons) ?? []
+        attributes = try c.decodeIfPresent([Attribute].self, forKey: .attributes) ?? []
+        picture = try c.decodeIfPresent(Picture.self, forKey: .picture)
+        sound = try c.decodeIfPresent(Sound.self, forKey: .sound)
+        seconds = try c.decodeIfPresent(Double.self, forKey: .seconds).flatMap { $0 > 0 && $0 <= 86400 ? $0 : nil }
+        cloud = try c.decodeIfPresent(String.self, forKey: .cloud)
+        style = try c.decodeIfPresent(String.self, forKey: .style)
+        look = try c.decodeIfPresent(Look.self, forKey: .look) ?? Look()
     }
 
     func encode(to e: Encoder) throws {
@@ -44,6 +99,15 @@ struct Idea: Codable, Equatable {
         if folded { try c.encode(true, forKey: .folded) }
         try c.encodeIfPresent(side, forKey: .side)
         if !children.isEmpty { try c.encode(children, forKey: .children) }
+        if !detail.isEmpty { try c.encode(detail, forKey: .detail) }
+        if !icons.isEmpty { try c.encode(icons, forKey: .icons) }
+        if !attributes.isEmpty { try c.encode(attributes, forKey: .attributes) }
+        try c.encodeIfPresent(picture, forKey: .picture)
+        try c.encodeIfPresent(sound, forKey: .sound)
+        try c.encodeIfPresent(seconds, forKey: .seconds)
+        try c.encodeIfPresent(cloud, forKey: .cloud)
+        try c.encodeIfPresent(style, forKey: .style)
+        if !look.isEmpty { try c.encode(look, forKey: .look) }
     }
 
     // MARK: parcours
@@ -85,25 +149,66 @@ struct Idea: Codable, Equatable {
         return nil
     }
 
-    /// Même contenu, identifiants neufs : pour coller ou dupliquer.
-    func fresh() -> Idea {
+    /// Ne garde que `keep` et les idées qui y mènent.
+    func filtered(_ keep: Set<UUID>) -> Idea? {
+        let kids = children.compactMap { $0.filtered(keep) }
+        guard keep.contains(id) || !kids.isEmpty else { return nil }
         var c = self
-        c.mutateAll { i, _ in i.id = UUID() }
+        c.children = kids
+        if !kids.isEmpty { c.folded = false }
+        return c
+    }
+}
+
+/// Un morceau de carte à copier : idées, leurs images, les flèches qui les relient entre elles.
+struct Clip: Codable {
+    var ideas: [Idea]
+    var images: [String: Data] = [:]
+    var arrows: [Arrow] = []
+    var styles: [NamedStyle] = []
+
+    /// Identifiants neufs partout, flèches comprises.
+    func fresh() -> Clip {
+        var c = self, new: [UUID: UUID] = [:]
+        for k in c.ideas.indices { c.ideas[k].mutateAll { i, _ in let n = UUID(); new[i.id] = n; i.id = n } }
+        for k in c.ideas.indices {
+            c.ideas[k].mutateAll { i, _ in
+                if i.link.hasPrefix("#"), let o = UUID(uuidString: String(i.link.dropFirst())), let n = new[o] { i.link = "#" + n.uuidString }
+            }
+        }
+        c.arrows = arrows.compactMap { a in
+            guard let f = new[a.from], let t = new[a.to] else { return nil }
+            var b = a
+            b.id = UUID(); b.from = f; b.to = t
+            return b
+        }
         return c
     }
 }
 
 struct MindMap: Codable, Equatable {
-    var version = 1
+    static let current = 3
+    var version = MindMap.current
     var root: Idea
+    var arrows: [Arrow] = []
+    var images: [String: Data] = [:]
+    var styles: [NamedStyle] = []
     /// Vrai : branches des deux côtés. Faux : tout part vers la droite.
     var twoSided = true
 
     init(root: Idea) { self.root = root; normalize() }
 
+    private enum CodingKeys: String, CodingKey { case version, root, arrows, images, styles, twoSided }
+
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
-        version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
+        // Un fichier plus récent que l'app perdrait des données à l'enregistrement : on refuse.
+        guard try c.decodeIfPresent(Int.self, forKey: .version) ?? 1 <= Self.current else {
+            throw Formats.Failure.unreadable("il vient d'une version plus récente de Ramure")
+        }
+        arrows = try c.decodeIfPresent([Arrow].self, forKey: .arrows) ?? []
+        images = try c.decodeIfPresent([String: Data].self, forKey: .images) ?? [:]
+        styles = try c.decodeIfPresent([NamedStyle].self, forKey: .styles) ?? []
         root = try c.decode(Idea.self, forKey: .root)
         twoSided = try c.decodeIfPresent(Bool.self, forKey: .twoSided) ?? true
         normalize()
@@ -126,6 +231,49 @@ struct MindMap: Codable, Equatable {
             if root.children[i].side == nil { root.children[i].side = before * 2 + n <= total || i == 0 ? 1 : -1 }
             before += n
         }
+    }
+
+    /// Retire les flèches sans bout et les images que plus personne n'affiche.
+    mutating func prune() {
+        guard !arrows.isEmpty || !images.isEmpty else { return }
+        var ids = Set<UUID>(), used = Set<String>()
+        root.walk { ids.insert($0.id); if let p = $0.picture { used.insert(p.id) } }
+        arrows.removeAll { $0.from == $0.to || !ids.contains($0.from) || !ids.contains($0.to) }
+        if used.count != images.count { images = images.filter { used.contains($0.key) } }
+    }
+
+    /// Habit réel : celui de l'idée par-dessus celui de son style.
+    func look(of i: Idea) -> Look {
+        guard let n = i.style, let s = styles.first(where: { $0.name == n }) else { return i.look }
+        return i.look.over(s.look)
+    }
+
+    /// Les idées choisies sans celles qu'une autre emporte déjà, dans l'ordre de la carte.
+    func tops(_ chosen: Set<UUID>) -> [Idea] {
+        var out: [Idea] = []
+        func go(_ i: Idea) { if chosen.contains(i.id), i.id != root.id { out.append(i) } else { i.children.forEach(go) } }
+        go(root)
+        return out
+    }
+
+    func clip(_ ideas: [Idea]) -> Clip {
+        var c = Clip(ideas: ideas), ids = Set<UUID>()
+        for i in ideas {
+            i.walk { k in
+                ids.insert(k.id)
+                if let p = k.picture { c.images[p.id] = images[p.id] }
+                if let n = k.style, !c.styles.contains(where: { $0.name == n }), let s = styles.first(where: { $0.name == n }) { c.styles.append(s) }
+            }
+        }
+        c.arrows = arrows.filter { ids.contains($0.from) && ids.contains($0.to) }
+        return c
+    }
+
+    mutating func paste(_ c: Clip, in parent: UUID, at index: Int? = nil, side: Int? = nil) {
+        images.merge(c.images) { a, _ in a }
+        for s in c.styles where !styles.contains(where: { $0.name == s.name }) { styles.append(s) }
+        for (k, i) in c.ideas.enumerated() { insert(i, in: parent, at: index.map { $0 + k }, side: side) }
+        arrows += c.arrows
     }
 
     /// Le côté le moins chargé, où poser une nouvelle branche principale.

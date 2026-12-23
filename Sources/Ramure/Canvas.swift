@@ -26,11 +26,24 @@ final class Canvas: NSView, NSTextViewDelegate {
     private var needsFit = true
     private var hovered: UUID?
     var hits: Set<UUID>? { didSet { needsDisplay = true } }
+    /// Quand il est là, seules ces idées et leurs parents restent à l'écran.
+    var filter: Set<UUID>? { didSet { if filter != oldValue { reload(); fit() } } }
+    /// Branche isolée : elle occupe toute la vue.
+    private(set) var focus: UUID?
+    var arrow: UUID? { didSet { if arrow != oldValue { needsDisplay = true } } }
+    /// En attente du bout d'une flèche.
+    private(set) var linking: UUID?
+    var editArrow: (UUID) -> Void = { _ in }
+    var arrowMenu: () -> NSMenu? = { nil }
+    /// Dossier de la carte, et quoi faire d'un son introuvable.
+    var home: () -> URL? = { nil }
+    var lost: (UUID) -> Void = { _ in }
+    private var pointer = CGPoint.zero, lasso: CGRect?
 
     private var field: Field?, editingID: UUID?, isNew = false
     private let fieldUndo = UndoManager()
 
-    private enum Press { case none, pan(CGPoint), node(UUID, CGPoint), drag(UUID), map }
+    private enum Press { case none, pan(CGPoint), node(UUID, CGPoint), drag(UUID), map, link(UUID, CGPoint), lasso(CGPoint), grip(UUID, CGFloat, Picture) }
     private var press = Press.none
     private var dragPoint = CGPoint.zero, drop: Layout.Drop?, lifted: Set<UUID> = []
 
@@ -42,6 +55,8 @@ final class Canvas: NSView, NSTextViewDelegate {
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
         setAccessibilityLabel("Carte")
+        for n in [Player.changed, Waves.ready] { NotificationCenter.default.addObserver(self, selector: #selector(heard), name: n, object: nil) }
+        registerForDraggedTypes([.fileURL, .URL, .png, .tiff, .string])
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -64,7 +79,9 @@ final class Canvas: NSView, NSTextViewDelegate {
     // MARK: mise à jour
 
     func reload() {
-        layout = Layout(editor.map, size: Renderer.size)
+        if let f = focus, editor.map.root.find(f) == nil || editor.map.root.find(f)?.find(editor.selection) == nil { focus = nil }
+        layout = Layout(shownMap(), size: Renderer.size)
+        if let a = arrow, !editor.map.arrows.contains(where: { $0.id == a }) { arrow = nil }
         for n in layout.nodes where shown[n.id] == nil {
             // Une idée neuve pousse depuis le bout de son parent.
             if let pid = n.parent, let p = layout[pid], let pf = shown[pid], !needsFit {
@@ -81,11 +98,32 @@ final class Canvas: NSView, NSTextViewDelegate {
         NSAccessibility.post(element: self, notification: .layoutChanged)
     }
 
+    private var twoSided: Bool { focus == nil && editor.map.twoSided }
+
+    /// La part de la carte à montrer : tout, une branche isolée, ou ce que garde le filtre.
+    private func shownMap() -> MindMap {
+        var m = editor.map
+        if let f = focus, let sub = m.root.find(f) { m.root = sub; m.root.folded = false; m.twoSided = false }
+        if let keep = filter { m.root = m.root.filtered(keep) ?? { var r = m.root; r.children = []; return r }() }
+        return m
+    }
+
+    func isolate(_ id: UUID?) {
+        editor.finishTyping()
+        if let id, editor.map.root.find(id)?.find(editor.selection) == nil { editor.select(id) }
+        focus = id == editor.map.root.id ? nil : id
+        needsFit = true
+        reload()
+    }
+
     func selectionChanged() { follow(); needsDisplay = true; NSAccessibility.post(element: self, notification: .selectedChildrenChanged) }
 
     override func setFrameSize(_ s: NSSize) {
+        let whole = visibleMap.contains(layout.bounds)
         super.setFrameSize(s)
         if needsFit, s.width > 50, !layout.nodes.isEmpty { needsFit = false; fit(animated: false) }
+        // Si on voyait toute la carte, on la voit toujours.
+        else if whole, field == nil, s.width > 50, !visibleMap.contains(layout.bounds) { fit(animated: false) }
         placeField()
         needsDisplay = true
     }
@@ -109,7 +147,7 @@ final class Canvas: NSView, NSTextViewDelegate {
 
     /// Avance d'un pas vers la disposition voulue. Faux quand tout est en place.
     @discardableResult
-    private func step(_ dt: Double) -> Bool {
+    func step(_ dt: Double) -> Bool {
         let k = CGFloat(1 - exp(-min(dt, 1000) * 15))
         var moving = false
         func near(_ a: CGFloat, _ b: CGFloat, _ e: CGFloat) -> CGFloat {
@@ -194,10 +232,38 @@ final class Canvas: NSView, NSTextViewDelegate {
         r.palette = palette; r.frames = shown; r.fades = fades; r.selected = editor.selection
         r.hovered = hovered; r.editing = editingID; r.hits = hits; r.scale = scale; r.clip = area
         r.lifted = lifted
+        r.home = home(); r.playing = Player.shared.idea; r.paused = !Player.shared.playing; r.progress = Player.shared.progress
+        r.images = editor.map.images; r.arrows = editor.map.arrows; r.arrow = arrow
+        r.chosen = Set(editor.chosen)
         r.draw(c)
+        if let id = linking, let n = layout[id] {
+            let end = node(at: pointer).flatMap { $0.id == id ? nil : frame($0) } ?? CGRect(origin: pointer, size: .zero).insetBy(dx: 5, dy: 5)
+            Renderer.stroke(Renderer.curve(frame(n), end), c, color: Theme.accent, width: 2.2, both: false, dashed: false)
+        }
+        if let l = lasso {
+            c.setFillColor(Theme.accent.withAlphaComponent(0.12).cgColor); c.fill(l)
+            c.setStrokeColor(Theme.accent.cgColor); c.setLineWidth(1.5 / scale); c.stroke(l)
+        }
         if case .drag(let id) = press { drawDrag(c, id) }
         c.restoreGState()
         drawOverview(c)
+        drawPill(c)
+    }
+
+    /// Bandeau en haut : ce qui est en cours, et comment en sortir.
+    private var pill: (text: String, box: CGRect)? {
+        let t: String
+        if linking != nil { t = "Clique l'idée à relier — Échap abandonne" }
+        else if let f = focus { t = "◂ Toute la carte   ·   " + (editor.map.root.find(f)?.text.components(separatedBy: .newlines)[0].prefix(40) ?? "") }
+        else { return nil }
+        let w = (t as NSString).size(withAttributes: [.font: Theme.mono(11, bold: true)]).width + 28
+        return (t, CGRect(x: bounds.midX - w / 2, y: 12, width: w, height: 28))
+    }
+
+    private func drawPill(_ c: CGContext) {
+        guard let (t, box) = pill else { return }
+        c.addPath(CGPath(roundedRect: box, cornerWidth: 14, cornerHeight: 14, transform: nil)); c.setFillColor(Theme.accent.cgColor); c.fillPath()
+        (t as NSString).draw(at: CGPoint(x: box.minX + 14, y: box.minY + 7), withAttributes: [.font: Theme.mono(11, bold: true), .foregroundColor: NSColor(hex: 0x171512)])
     }
 
     private func drawDrag(_ c: CGContext, _ id: UUID) {
@@ -217,7 +283,14 @@ final class Canvas: NSView, NSTextViewDelegate {
         c.addPath(CGPath(roundedRect: f, cornerWidth: 6, cornerHeight: 6, transform: nil))
         c.setFillColor(Theme.accent.cgColor); c.fillPath()
         (n.idea.text as NSString).draw(with: Renderer.textRect(ghost, f).insetBy(dx: -1, dy: -2), options: [.usesLineFragmentOrigin, .usesFontLeading],
-                                       attributes: Renderer.attributes(ghost.depth, color: NSColor(hex: 0x171512)))
+                                       attributes: Renderer.attributes(ghost.idea, ghost.depth, color: NSColor(hex: 0x171512)))
+        let many = editor.map.tops(Set(editor.chosen)).count
+        if many > 1 {
+            let b = CGRect(x: f.maxX - 12, y: f.minY - 10, width: 24, height: 20)
+            c.addPath(CGPath(roundedRect: b, cornerWidth: 10, cornerHeight: 10, transform: nil)); c.setFillColor(NSColor(hex: 0x171512).cgColor); c.fillPath()
+            let a: [NSAttributedString.Key: Any] = [.font: Theme.mono(11, bold: true), .foregroundColor: Theme.cream], z = ("\(many)" as NSString).size(withAttributes: a)
+            ("\(many)" as NSString).draw(at: CGPoint(x: b.midX - z.width / 2, y: b.midY - z.height / 2), withAttributes: a)
+        }
     }
 
     /// Plan réduit en bas à droite, seulement quand la carte déborde de la fenêtre.
@@ -275,6 +348,7 @@ final class Canvas: NSView, NSTextViewDelegate {
         let m = toMap(convert(e.locationInWindow, from: nil))
         // La pastille prolonge l'idée : la survoler ne la fait pas disparaître.
         let h = knob(at: m)?.id ?? node(at: m)?.id
+        if linking != nil { pointer = m; needsDisplay = true }
         if h != hovered { hovered = h; needsDisplay = true }
     }
     override func mouseExited(with e: NSEvent) { hovered = nil; needsDisplay = true }
@@ -284,19 +358,60 @@ final class Canvas: NSView, NSTextViewDelegate {
         commit()
         window?.makeFirstResponder(self)
         press = .none
+        if let p = pill, p.box.contains(v) { if linking != nil { linking = nil; needsDisplay = true } else { isolate(nil) }; return }
+        if let from = linking {
+            linking = nil
+            if let to = node(at: m), to.id != from { link([from], to: to.id) }
+            needsDisplay = true
+            return
+        }
         if let o = overview, o.box.contains(v) { press = .map; lookFromOverview(v); return }
+        let mods = e.modifierFlags.intersection([.command, .shift, .option])
+        if let n = layout[editor.selection], let p = n.idea.picture, mods.isEmpty, Renderer.gripRect(n, frame(n)).insetBy(dx: -3, dy: -3).contains(m) {
+            press = .grip(n.id, m.x, p); return
+        }
         if let n = knob(at: m), n.id != node(at: m)?.id {
             if n.hidden > 0 || layout.nodes.contains(where: { $0.parent == n.id }) { toggleFold(n.id) }
             else { editor.select(n.id); addChild() }
             return
         }
-        guard let n = node(at: m) else { press = .pan(v); return }
-        let was = editor.selection == n.id
-        editor.select(n.id)
+        guard let n = node(at: m) else {
+            if let a = arrow(at: m) {
+                arrow = a
+                if e.clickCount == 2 { editArrow(a) }
+                return
+            }
+            arrow = nil
+            press = mods.contains(.shift) ? .lasso(m) : .pan(v)
+            return
+        }
+        arrow = nil
+        if mods == .option { press = .link(n.id, v); return }
+        if mods == .command || mods == .shift { editor.toggle(n.id); return }
+        // Cliquer dans un choix multiple le garde entier, au cas où on le glisse.
+        if editor.others.contains(n.id), e.clickCount == 1 { editor.choose(editor.chosen.filter { $0 != n.id } + [n.id]) }
+        else if n.id != editor.selection || e.clickCount == 2 { editor.select(n.id) }
         if e.clickCount == 2 { edit(); return }
-        if e.clickCount == 1, !n.idea.link.isEmpty, Renderer.linkRect(n, frame(n)).contains(m) { Self.open(n.idea.link); return }
-        if was { needsDisplay = true }
+        if e.clickCount == 1, !n.idea.link.isEmpty, Renderer.linkRect(n, frame(n)).contains(m) { follow(link: n.idea.link); return }
+        if e.clickCount == 1, n.idea.sound != nil {
+            let w = Renderer.waveRect(n, frame(n)), t = Player.track(w)
+            if w.contains(m) { listen(n.id, at: m.x < t.minX ? nil : Double((m.x - t.minX) / t.width)); return }
+        }
         press = .node(n.id, v)
+    }
+
+    @objc private func heard() { needsDisplay = true }
+
+    /// Lance ou arrête le son d'une idée, éventuellement depuis un point de l'onde.
+    func listen(_ id: UUID, at f: Double? = nil) {
+        guard let i = editor.map.root.find(id), i.sound != nil else { if Player.shared.idea != nil { Player.shared.stop() } else { NSSound.beep() }; return }
+        if !Player.shared.toggle(i, home: home(), at: f) { lost(id) }
+    }
+
+    private func arrow(at m: CGPoint) -> UUID? {
+        var r = Renderer(layout: layout)
+        r.frames = shown
+        return editor.map.arrows.last { a in r.curve(a).map { $0.distance(m) < 8 / scale } ?? false }?.id
     }
 
     override func mouseDragged(with e: NSEvent) {
@@ -310,13 +425,25 @@ final class Canvas: NSView, NSTextViewDelegate {
         case .node(let id, let from):
             guard hypot(v.x - from.x, v.y - from.y) > 5, id != editor.map.root.id else { return }
             press = .drag(id)
-            editor.map.root.find(id)?.walk { lifted.insert($0.id) }
+            editor.map.tops(Set(editor.chosen)).forEach { $0.walk { lifted.insert($0.id) } }
             fallthrough
         case .drag:
             dragPoint = toMap(v)
-            drop = layout.drop(at: dragPoint, moving: lifted, twoSided: editor.map.twoSided)
+            drop = layout.drop(at: dragPoint, moving: lifted, twoSided: twoSided)
             autoscroll(v)
             needsDisplay = true
+        case .link(let id, let from):
+            guard linking != nil || hypot(v.x - from.x, v.y - from.y) > 5 else { return }
+            linking = id
+            pointer = toMap(v)
+            needsDisplay = true
+        case .lasso(let a):
+            let b = toMap(v)
+            lasso = CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
+            needsDisplay = true
+        case .grip(let id, let x, let p):
+            let w = min(1200, max(24, p.width + Double(toMap(v).x - x)))
+            editor.type { $0.root.mutate(id) { $0.picture = Picture(id: p.id, width: w.rounded(), height: max(1, (p.height * w / p.width).rounded())) } }
         case .none: break
         }
     }
@@ -331,18 +458,72 @@ final class Canvas: NSView, NSTextViewDelegate {
 
     override func mouseUp(with e: NSEvent) {
         NSCursor.arrow.set()
-        if case .drag(let id) = press, let drop {
-            editor.perform("Déplacer la branche", select: id) { $0.move(id, to: drop.parent, before: drop.before, side: drop.side) }
+        switch press {
+        case .drag:
+            if let drop {
+                let ids = editor.map.tops(Set(editor.chosen)).map(\.id)
+                editor.perform(ids.count > 1 ? "Déplacer les branches" : "Déplacer la branche") { m in
+                    // Sans repère, chacune va au bout ; avec, elles s'insèrent dans l'ordre juste avant lui.
+                    for id in ids { m.move(id, to: drop.parent, before: drop.before, side: drop.side) }
+                }
+            }
+        case .node(let id, _): if !editor.others.isEmpty { editor.select(id) }
+        case .link(let id, _):
+            if linking != nil {
+                linking = nil
+                if let to = node(at: toMap(convert(e.locationInWindow, from: nil))), to.id != id { link([id], to: to.id) }
+            }
+        case .lasso:
+            if let l = lasso {
+                let ids = layout.nodes.filter { frame($0).intersects(l) }.map(\.id)
+                if !ids.isEmpty { editor.choose(ids) }
+            }
+        case .grip: editor.endTyping("Redimensionner l'image")
+        default: break
         }
-        press = .none; lifted = []; drop = nil
+        press = .none; lifted = []; drop = nil; lasso = nil
         needsDisplay = true
+    }
+
+    // MARK: flèches et liens
+
+    func link(_ from: [UUID], to: UUID) {
+        let new = from.filter { f in f != to && !editor.map.arrows.contains { $0.from == f && $0.to == to } }.map { Arrow(from: $0, to: to) }
+        guard !new.isEmpty else { return }
+        editor.perform("Relier") { $0.arrows += new }
+        arrow = new.last?.id
+    }
+
+    /// Deux idées choisies ou plus : la première pointe vers les autres. Une seule : on clique l'arrivée.
+    func startLink() {
+        editor.finishTyping()
+        let c = editor.chosen
+        if c.count > 1 { for t in c.dropFirst() { link([c[0]], to: t) } }
+        else { linking = linking == nil ? editor.selection : nil; pointer = layout[editor.selection].map { CGPoint(x: frame($0).maxX + 60, y: frame($0).midY - 40) } ?? .zero; needsDisplay = true }
+    }
+
+    func follow(link s: String) {
+        guard s.hasPrefix("#") else { Self.open(s); return }
+        guard let id = UUID(uuidString: String(s.dropFirst())), editor.map.root.find(id) != nil else { NSSound.beep(); return }
+        go(to: id)
+    }
+
+    /// Va à une idée, en ouvrant ce qui la cache.
+    func go(to id: UUID) {
+        if focus != nil, layout[id] == nil { isolate(nil) }
+        if layout[id] == nil { editor.perform("Déplier", select: id) { $0.reveal(id) } } else { editor.select(id) }
     }
 
     override func menu(for e: NSEvent) -> NSMenu? {
         commit()
-        guard let n = node(at: toMap(convert(e.locationInWindow, from: nil))) else { return nil }
+        let m = toMap(convert(e.locationInWindow, from: nil))
         window?.makeFirstResponder(self)
-        editor.select(n.id)
+        guard let n = node(at: m) else {
+            guard let a = arrow(at: m) else { return nil }
+            arrow = a
+            return arrowMenu()
+        }
+        if !editor.chosen.contains(n.id) { editor.select(n.id) }
         return contextMenu()
     }
 
@@ -368,14 +549,19 @@ final class Canvas: NSView, NSTextViewDelegate {
         case 36, 76:
             if mods == .command { edit() } else if mods == .shift { addSibling(after: false) } else if mods.isEmpty { addSibling(after: true) }
         case 49 where mods.isEmpty: toggleFold(editor.selection)
+        case 49 where mods == .shift: listen(editor.selection)
         case 51, 117: if mods.isEmpty { delete(nil) }
         case 120: edit()
-        case 53: writing()
-        case 115: editor.select(editor.map.root.id)
+        case 53:
+            if linking != nil { linking = nil; needsDisplay = true } else if hits != nil || filter != nil { writing() }
+            else if !editor.others.isEmpty { editor.select(editor.selection) } else if focus != nil { isolate(nil) }
+        case 115: if let r = layout.nodes.first { editor.select(r.id) }
         case 123 where mods.isEmpty: arrow(.left)
         case 124 where mods.isEmpty: arrow(.right)
         case 125 where mods.isEmpty: arrow(.down)
         case 126 where mods.isEmpty: arrow(.up)
+        case 125 where mods == .shift: extend(.down)
+        case 126 where mods == .shift: extend(.up)
         default:
             // Écrire remplace le texte de l'idée choisie.
             guard mods.isDisjoint(with: [.command, .control]), let u = e.charactersIgnoringModifiers?.unicodeScalars.first,
@@ -384,6 +570,13 @@ final class Canvas: NSView, NSTextViewDelegate {
             field?.selectAll(nil)
             field?.keyDown(with: e)
         }
+    }
+
+    private func extend(_ d: Layout.Direction) {
+        guard let t = layout.neighbour(of: editor.selection, d) else { return }
+        // Revenir sur ses pas retire la dernière.
+        let c = editor.chosen
+        editor.choose(c.count > 1 && c[c.count - 2] == t ? Array(c.dropLast()) : c.filter { $0 != t } + [t])
     }
 
     private func arrow(_ d: Layout.Direction) {
@@ -404,12 +597,13 @@ final class Canvas: NSView, NSTextViewDelegate {
     func addSibling(after: Bool) {
         editor.finishTyping()
         let id = editor.selection
-        guard let p = editor.map.parent(of: id), let i = p.children.firstIndex(where: { $0.id == id }) else { addChild(); return }
+        guard id != focus, let p = editor.map.parent(of: id), let i = p.children.firstIndex(where: { $0.id == id }) else { addChild(); return }
         add(in: p.id, at: after ? i + 1 : i, side: p.children[i].side)
     }
 
     private func add(in parent: UUID, at index: Int?, side: Int?) {
         editor.finishTyping()
+        writing()
         let idea = Idea()
         editor.beginTyping()
         isNew = true
@@ -419,6 +613,9 @@ final class Canvas: NSView, NSTextViewDelegate {
 
     func edit() {
         editor.finishTyping()
+        writing()
+        guard layout[editor.selection] != nil else { return }
+        if !editor.others.isEmpty { editor.select(editor.selection) }
         editor.beginTyping()
         isNew = false
         startField(editor.selection)
@@ -427,7 +624,6 @@ final class Canvas: NSView, NSTextViewDelegate {
     private func startField(_ id: UUID) {
         guard let n = layout[id] else { return }
         editingID = id
-        writing()
         let f = Field(frame: .zero)
         f.delegate = self
         f.drawsBackground = false
@@ -457,8 +653,9 @@ final class Canvas: NSView, NSTextViewDelegate {
     private var fieldScale: CGFloat = 0
     private func styleField() {
         guard let f = field, let id = editingID, let n = layout[id] else { return }
-        let color = n.depth < 2 ? palette.boxInk : palette.ink
-        let a = Renderer.attributes(n.depth, color: color, scale: scale)
+        var plain = n.idea
+        plain.done = false
+        let a = Renderer.attributes(plain, n.depth, color: Renderer.ink(n, palette), scale: scale)
         f.typingAttributes = a
         f.textStorage?.setAttributes(a, range: NSRange(location: 0, length: (f.string as NSString).length))
         f.insertionPointColor = Theme.accent
@@ -518,30 +715,97 @@ final class Canvas: NSView, NSTextViewDelegate {
 
     private static let type = NSPasteboard.PasteboardType("com.robotariis.ramure.idee")
 
+    /// Les branches choisies ; le centre seul se copie en entier.
+    private var picked: [Idea] {
+        let t = editor.map.tops(Set(editor.chosen))
+        return t.isEmpty ? [editor.current] : t
+    }
+
     @objc func copy(_ sender: Any?) {
-        let i = editor.current, p = NSPasteboard.general
+        let p = NSPasteboard.general, list = picked
         p.clearContents()
-        if let d = try? JSONEncoder().encode(i) { p.setData(d, forType: Self.type) }
-        p.setString(Formats.plain(i), forType: .string)
+        if let d = try? JSONEncoder().encode(editor.map.clip(list)) { p.setData(d, forType: Self.type) }
+        p.setString(list.map { Formats.plain($0) }.joined(separator: "\n"), forType: .string)
     }
     @objc func cut(_ sender: Any?) { copy(sender); delete(sender) }
-    @objc func paste(_ sender: Any?) {
-        let p = NSPasteboard.general
-        var list: [Idea] = []
-        if let d = p.data(forType: Self.type), let i = try? JSONDecoder().decode(Idea.self, from: d) { list = [i.fresh()] }
-        else if let s = p.string(forType: .string) { list = Formats.outline(s) }
-        guard !list.isEmpty else { NSSound.beep(); return }
-        let into = editor.selection
-        editor.perform("Coller", select: list[0].id) { m in list.forEach { m.insert($0, in: into) } }
+    @objc func paste(_ sender: Any?) { if !take(.general, into: editor.selection) { NSSound.beep() } }
+    @objc override func selectAll(_ sender: Any?) {
+        editor.choose(layout.nodes.map(\.id).filter { $0 != editor.selection } + [editor.selection])
     }
+
+    /// Range dans `into` ce que porte un presse-papiers : branches, fichiers, texte, image, adresse.
+    @discardableResult
+    func take(_ p: NSPasteboard, into: UUID) -> Bool {
+        var clip = Clip(ideas: [])
+        if let d = p.data(forType: Self.type), let c = try? JSONDecoder().decode(Clip.self, from: d) { clip = c.fresh() }
+        else if let urls = p.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty { clip = Self.clip(files: urls); if attach(clip, to: into) { return true } }
+        else if let s = p.string(forType: .string), !s.isEmpty {
+            clip.ideas = Formats.outline(s)
+            if clip.ideas.count == 1, clip.ideas[0].children.isEmpty, let u = URL(string: clip.ideas[0].text), ["http", "https"].contains(u.scheme?.lowercased() ?? "") {
+                clip.ideas[0].link = clip.ideas[0].text
+                if let h = u.host { clip.ideas[0].text = h + (u.path.count > 1 ? u.path : "") }
+            }
+        } else if let d = p.data(forType: .png) ?? p.data(forType: .tiff), let got = Pictures.prepare(d) {
+            var i = Idea()
+            i.picture = got.picture
+            clip = Clip(ideas: [i], images: [got.picture.id: got.data])
+        }
+        guard let first = clip.ideas.first else { return false }
+        // Une image seule habille l'idée choisie si elle n'en a pas encore.
+        if clip.ideas.count == 1, first.children.isEmpty, first.link.isEmpty, let pic = first.picture, first.text.isEmpty, editor.map.root.find(into)?.picture == nil {
+            editor.perform("Ajouter une image") { m in m.images.merge(clip.images) { a, _ in a }; m.root.mutate(into) { $0.picture = pic } }
+        } else { editor.perform("Coller", select: first.id) { $0.paste(clip, in: into) } }
+        return true
+    }
+
+    /// Une image devient image, un autre fichier devient un lien vers lui.
+    static func clip(files: [URL]) -> Clip {
+        var c = Clip(ideas: [])
+        for u in files {
+            var i = Idea()
+            if let got = Pictures.load(u) { i.picture = got.picture; c.images[got.picture.id] = got.data }
+            else if let s = Sounds.load(u) { i.text = u.deletingPathExtension().lastPathComponent; i.sound = s }
+            else { i.text = u.lastPathComponent; i.link = u.absoluteString }
+            c.ideas.append(i)
+        }
+        return c
+    }
+
+    func insert(files: [URL]) {
+        let c = Self.clip(files: files), into = editor.selection
+        guard let f = c.ideas.first, !attach(c, to: into) else { return }
+        if c.ideas.count == 1, let pic = f.picture {
+            editor.perform("Ajouter une image") { m in m.images.merge(c.images) { a, _ in a }; m.root.mutate(into) { $0.picture = pic } }
+        } else { editor.perform("Ajouter des fichiers", select: f.id) { $0.paste(c, in: into) } }
+    }
+
+    /// Un son seul s'accroche à l'idée si elle n'en a pas encore.
+    private func attach(_ c: Clip, to id: UUID) -> Bool {
+        guard c.ideas.count == 1, let s = c.ideas[0].sound, let i = editor.map.root.find(id), i.sound == nil else { return false }
+        editor.perform("Ajouter un son", select: id) { $0.root.mutate(id) { $0.sound = s; if $0.text.isEmpty { $0.text = c.ideas[0].text } } }
+        return true
+    }
+
+    override func draggingEntered(_ s: NSDraggingInfo) -> NSDragOperation { .copy }
+    override func draggingUpdated(_ s: NSDraggingInfo) -> NSDragOperation {
+        let h = node(at: toMap(convert(s.draggingLocation, from: nil)))?.id
+        if h != hovered { hovered = h; needsDisplay = true }
+        return .copy
+    }
+    override func performDragOperation(_ s: NSDraggingInfo) -> Bool {
+        editor.finishTyping()
+        return take(s.draggingPasteboard, into: node(at: toMap(convert(s.draggingLocation, from: nil)))?.id ?? editor.selection)
+    }
+
     @objc func delete(_ sender: Any?) {
-        let id = editor.selection
-        guard id != editor.map.root.id, let p = editor.map.parent(of: id), let i = p.children.firstIndex(where: { $0.id == id }) else { NSSound.beep(); return }
+        if let a = arrow { editor.perform("Supprimer la flèche") { $0.arrows.removeAll { $0.id == a } }; return }
+        let gone = editor.map.tops(Set(editor.chosen)).map(\.id).filter { $0 != focus }
+        guard let last = gone.last, let p = editor.map.parent(of: last), let i = p.children.firstIndex(where: { $0.id == last }) else { NSSound.beep(); return }
         // Ensuite : la sœur du dessous, sinon celle du dessus, sinon le parent.
         let sisters = p.children.filter { p.id != editor.map.root.id || !editor.map.twoSided || $0.side == p.children[i].side }
-        let k = sisters.firstIndex { $0.id == id } ?? 0
-        let next = k + 1 < sisters.count ? sisters[k + 1].id : k > 0 ? sisters[k - 1].id : p.id
-        editor.perform("Supprimer", select: next) { $0.root.remove(id) }
+        let k = sisters.firstIndex { $0.id == last } ?? 0
+        let next = sisters[(k + 1)...].first?.id ?? sisters[..<k].last { !gone.contains($0.id) }?.id ?? p.id
+        editor.perform("Supprimer", select: next) { m in gone.forEach { m.root.remove($0) } }
     }
 
     // MARK: accessibilité
@@ -557,7 +821,7 @@ final class Canvas: NSView, NSTextViewDelegate {
             e.setAccessibilityRole(.button)
             e.setAccessibilityParent(self)
             e.setAccessibilityLabel(i.text + (i.done ? ", fait" : "") + (i.lamp ? ", voyant allumé" : "") + (n.hidden > 0 ? ", \(n.hidden) idées repliées" : ""))
-            e.setAccessibilitySelected(n.id == editor.selection)
+            e.setAccessibilitySelected(editor.chosen.contains(n.id))
             e.setAccessibilityFrame(window?.convertToScreen(convert(toView(n.frame), to: nil)) ?? .zero)
             e.press = { [weak self] in self?.editor.select(n.id) }
             return e

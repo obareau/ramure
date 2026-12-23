@@ -16,54 +16,108 @@ struct Renderer {
         }
     }
 
-    private struct SizeKey: Hashable { var text: String, level: Int, marks: Int }
-    private static var sizes: [SizeKey: CGSize] = [:]
+    /// Où tombe chaque morceau d'une idée, depuis le coin haut gauche de son cadre (sans la bande tramée).
+    struct Parts { var size = CGSize.zero, picture = CGRect.zero, marks = CGPoint.zero, text = CGRect.zero, detail = CGRect.zero, table = CGRect.zero, trail = CGPoint.zero, wave = CGRect.zero }
+    private struct Key: Hashable {
+        var text, detail: String, level: Int, icons: Int, lamp, note, link: Bool, look: Look, picture: Picture?, table: [Attribute], time: Double?, sound: Bool
+    }
+    private static var cache: [Key: Parts] = [:]
 
-    static func attributes(_ depth: Int, color: NSColor, done: Bool = false, scale: CGFloat = 1) -> [NSAttributedString.Key: Any] {
-        let s = Style.at(depth), p = NSMutableParagraphStyle()
+    static func fontSize(_ i: Idea, _ depth: Int) -> CGFloat { CGFloat(i.look.size ?? Double(Style.at(depth).size)) }
+
+    static func attributes(_ i: Idea, _ depth: Int, color: NSColor, scale: CGFloat = 1, small: Bool = false) -> [NSAttributedString.Key: Any] {
+        let p = NSMutableParagraphStyle()
         p.lineSpacing = 2 * scale
-        var a: [NSAttributedString.Key: Any] = [.font: Theme.mono(s.size * scale, bold: s.bold), .foregroundColor: color, .paragraphStyle: p]
-        if done { a[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
+        let size = small ? max(8, fontSize(i, depth) * 0.82) : fontSize(i, depth)
+        let bold = !small && (i.look.bold ?? Style.at(depth).bold), italic = !small && i.look.italic == true
+        let name = bold ? (italic ? "Menlo-BoldItalic" : "Menlo-Bold") : (italic ? "Menlo-Italic" : "Menlo-Regular")
+        var a: [NSAttributedString.Key: Any] = [.font: NSFont(name: name, size: size * scale) ?? Theme.mono(size * scale, bold: bold), .foregroundColor: color, .paragraphStyle: p]
+        if i.done, !small { a[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
         return a
     }
 
-    /// Place prise par le voyant (à gauche du texte) et par les signes note et lien (à droite).
-    static func marks(_ i: Idea) -> (lead: CGFloat, trail: CGFloat) {
-        (i.lamp ? 17 : 0, (i.note.isEmpty ? 0 : 18) + (i.link.isEmpty ? 0 : 18))
-    }
+    private static func table(_ i: Idea) -> String { i.attributes.map { "\($0.name) : \($0.value)" }.joined(separator: "\n") }
+    private static func placeholder(_ i: Idea) -> String { i.text.isEmpty && i.picture == nil ? "Idée" : i.text }
 
-    static func size(_ i: Idea, _ depth: Int) -> CGSize {
-        let m = marks(i), key = SizeKey(text: i.text, level: min(depth, 3), marks: Int(m.lead + m.trail * 10))
-        if let s = sizes[key] { return s }
-        if sizes.count > 20000 { sizes.removeAll() }
+    /// La bande tramée n'habille que les boîtiers du centre et des branches principales.
+    static func strip(_ i: Idea, _ depth: Int) -> CGFloat { i.look.shape == nil ? Style.at(depth).strip : 0 }
+
+    static func parts(_ i: Idea, _ depth: Int) -> Parts {
+        let key = Key(text: i.text, detail: i.detail, level: min(depth, 3), icons: i.icons.count, lamp: i.lamp, note: !i.note.isEmpty,
+                      link: !i.link.isEmpty, look: Look(shape: i.look.shape, bold: i.look.bold, italic: i.look.italic, size: i.look.size), picture: i.picture, table: i.attributes, time: i.time, sound: i.sound != nil)
+        if let p = cache[key] { return p }
+        if cache.count > 20000 { cache.removeAll() }
         let st = Style.at(depth)
-        let t = (i.text.isEmpty ? "Idée" : i.text) as NSString
-        var b = t.boundingRect(with: CGSize(width: st.maxText, height: 10000), options: [.usesLineFragmentOrigin, .usesFontLeading],
-                               attributes: attributes(depth, color: .black)).size
-        if i.text.hasSuffix("\n") { b.height += st.size * 1.3 }
-        let ends = st.strip * (depth == 0 ? 2 : 1)
-        let s = CGSize(width: ceil(max(b.width, 14)) + 1 + st.padX * 2 + ends + m.lead + m.trail, height: ceil(b.height) + st.padY * 2)
-        sizes[key] = s
-        return s
+        func measure(_ s: String, small: Bool) -> CGSize {
+            guard !s.isEmpty else { return .zero }
+            let r = (s as NSString).boundingRect(with: CGSize(width: st.maxText, height: 100000), options: [.usesLineFragmentOrigin, .usesFontLeading],
+                                                 attributes: attributes(i, depth, color: .black, small: small)).size
+            return CGSize(width: ceil(r.width) + 1, height: ceil(r.height))
+        }
+        var t = measure(placeholder(i), small: false)
+        t.width = max(t.width, 14)
+        t.height = max(t.height, i.picture == nil ? 14 : 2)
+        if i.text.hasSuffix("\n") { t.height += fontSize(i, depth) * 1.3 }
+        let d = measure(i.detail, small: true), a = measure(table(i), small: true)
+        let round: CGFloat = i.look.shape == .capsule || i.look.shape == .hexagon ? 9 : 0
+        let boxed = i.look.shape != nil && i.look.shape != .bare || i.look.fill != nil
+        let padX = max(st.padX, boxed ? 10 : 0) + round, padY = max(st.padY, boxed ? 6 : 0)
+        let lead: CGFloat = (i.lamp ? 17 : 0) + CGFloat(i.icons.count) * 18
+        let trail: CGFloat = (i.note.isEmpty ? 0 : 18) + (i.link.isEmpty ? 0 : 18) + (i.time.map { chipWidth($0) + 5 } ?? 0)
+        let row = max(t.height, lead + trail > 0 ? 16 : 0), pw = CGFloat(i.picture?.width ?? 0), ph = CGFloat(i.picture?.height ?? 0)
+        let inner = max(lead + t.width + trail, d.width, a.width, pw, i.sound == nil ? 0 : 150)
+        var p = Parts(), y = padY
+        if i.picture != nil { p.picture = CGRect(x: padX + (inner - pw) / 2, y: y, width: pw, height: ph); y += ph + 5 }
+        p.marks = CGPoint(x: padX, y: y + row / 2)
+        p.text = CGRect(x: padX + lead, y: y + (row - t.height) / 2, width: t.width, height: t.height)
+        p.trail = CGPoint(x: padX + lead + t.width + 4, y: y + row / 2)
+        y += row
+        if i.sound != nil { p.wave = CGRect(x: padX, y: y + 5, width: inner, height: 20); y += 25 }
+        if d.height > 0 { p.detail = CGRect(x: padX, y: y + 3, width: d.width, height: d.height); y += d.height + 3 }
+        if a.height > 0 { p.table = CGRect(x: padX, y: y + 6, width: a.width, height: a.height); y += a.height + 6 }
+        p.size = CGSize(width: inner + padX * 2 + strip(i, depth) * (depth == 0 ? 2 : 1), height: y + padY)
+        cache[key] = p
+        return p
     }
 
-    static func textRect(_ n: Placed, _ f: CGRect) -> CGRect {
-        let st = Style.at(n.depth), m = marks(n.idea)
-        var r = f.insetBy(dx: st.padX, dy: st.padY)
-        let left = (n.depth == 0 || n.side > 0 ? st.strip : 0) + m.lead
-        let right = (n.depth == 0 || n.side < 0 ? st.strip : 0) + m.trail
-        r.origin.x += left
-        r.size.width -= left + right
-        return r
-    }
+    static func size(_ i: Idea, _ depth: Int) -> CGSize { parts(i, depth).size }
 
+    private static func shift(_ n: Placed, _ f: CGRect) -> CGPoint {
+        CGPoint(x: f.minX + (n.depth == 0 || n.side > 0 ? strip(n.idea, n.depth) : 0), y: f.minY)
+    }
+    static func textRect(_ n: Placed, _ f: CGRect) -> CGRect { let o = shift(n, f); return parts(n.idea, n.depth).text.offsetBy(dx: o.x, dy: o.y) }
+    static func pictureRect(_ n: Placed, _ f: CGRect) -> CGRect { let o = shift(n, f); return parts(n.idea, n.depth).picture.offsetBy(dx: o.x, dy: o.y) }
+    /// Poignée pour agrandir l'image, au coin bas droit.
+    static func gripRect(_ n: Placed, _ f: CGRect) -> CGRect { let r = pictureRect(n, f); return CGRect(x: r.maxX - 9, y: r.maxY - 9, width: 14, height: 14) }
     static func linkRect(_ n: Placed, _ f: CGRect) -> CGRect {
-        let t = textRect(n, f)
-        return CGRect(x: t.maxX + 4, y: f.midY - 8, width: 16, height: 16)
+        let o = shift(n, f), t = parts(n.idea, n.depth).trail
+        return CGRect(x: o.x + t.x, y: o.y + t.y - 8, width: 16, height: 16)
     }
     static func noteRect(_ n: Placed, _ f: CGRect) -> CGRect {
         linkRect(n, f).offsetBy(dx: n.idea.link.isEmpty ? 0 : 18, dy: 0)
     }
+
+    static func waveRect(_ n: Placed, _ f: CGRect) -> CGRect { let o = shift(n, f); return parts(n.idea, n.depth).wave.offsetBy(dx: o.x, dy: o.y) }
+    private static let chipType: [NSAttributedString.Key: Any] = [.font: Theme.mono(9.5, bold: true)]
+    private static func chipWidth(_ s: Double) -> CGFloat { ceil((Clock.text(s) as NSString).size(withAttributes: chipType).width) + 9 }
+
+    /// Le fond derrière le texte, s'il y en a un.
+    static func ground(_ n: Placed, _ pal: Palette) -> NSColor? {
+        if let c = n.idea.look.fill.flatMap({ NSColor(css: $0) }) { return c }
+        switch n.idea.look.shape {
+        case nil: return n.depth < 2 ? pal.box : n.depth == 2 ? pal.card : nil
+        case .bare: return nil
+        default: return pal.card
+        }
+    }
+
+    /// La couleur demandée si elle se lit sur ce fond, sinon noir ou crème.
+    static func ink(_ n: Placed, _ pal: Palette) -> NSColor {
+        let g = ground(n, pal) ?? pal.paper
+        if let c = n.idea.look.ink.flatMap({ NSColor(css: $0) }), c.contrast(g) > 1.7 { return c }
+        return g.luminance > 0.3 ? NSColor(hex: 0x171512) : NSColor(hex: 0xF3EEE3)
+    }
+
     /// Pastille au bout d'une idée : + pour ajouter, − ou un nombre pour replier et déplier.
     static func knobRect(_ n: Placed, _ f: CGRect) -> CGRect {
         let o = n.out(f), w: CGFloat = n.hidden > 0 ? CGFloat(String(n.hidden).count) * 7 + 13 : 18
@@ -77,6 +131,15 @@ struct Renderer {
     var frames: [UUID: CGRect] = [:]
     var fades: [UUID: CGFloat] = [:]
     var parents: Set<UUID> = []
+    var images: [String: Data] = [:]
+    var arrows: [Arrow] = []
+    /// Dossier de la carte, où chercher un son déplacé avec elle.
+    var home: URL?
+    var playing: UUID?
+    var paused = false
+    var progress: CGFloat = 0
+    var arrow: UUID?
+    var chosen: Set<UUID> = []
     var selected: UUID?
     var hovered: UUID?
     var editing: UUID?
@@ -93,6 +156,7 @@ struct Renderer {
     func frame(_ n: Placed) -> CGRect { frames[n.id] ?? n.frame }
 
     func draw(_ c: CGContext) {
+        clouds(c)
         var lit: Set<UUID> = []
         var walk = selected
         while let w = walk, let n = layout[w] { lit.insert(w); walk = n.parent }
@@ -109,7 +173,7 @@ struct Renderer {
                 c.saveGState()
                 c.setAlpha(alpha(n))
                 Self.cable(c, from: a, to: b, width: n.depth == 1 ? 5 : n.depth == 2 ? 3.2 : 1.8,
-                           color: pass ? Theme.accent : palette.cable, shine: pass ? NSColor(hex: 0xFFC79A) : palette.shine, scale: scale)
+                           color: pass ? Theme.accent : cableColor(n), shine: pass ? NSColor(hex: 0xFFC79A) : n.edge == nil ? palette.shine : NSColor(white: 1, alpha: 0.45), scale: scale)
                 c.restoreGState()
             }
         }
@@ -121,6 +185,97 @@ struct Renderer {
             node(c, n, f, lit: lit.contains(n.id))
             c.restoreGState()
         }
+        for a in arrows { draw(a, c) }
+    }
+
+    private func cableColor(_ n: Placed) -> NSColor { n.edge.flatMap { NSColor(css: $0) } ?? palette.cable }
+
+    // MARK: nuages
+
+    private func clouds(_ c: CGContext) {
+        guard layout.nodes.contains(where: { $0.idea.cloud != nil }) else { return }
+        // Les enfants suivent toujours leur parent : à rebours, chaque branche a fini de grandir avant de compter.
+        var area: [UUID: CGRect] = [:]
+        for n in layout.nodes.reversed() {
+            var r = frame(n)
+            if let k = area[n.id] { r = r.union(k) }
+            if n.idea.cloud != nil { r = r.insetBy(dx: -Layout.cloudPad, dy: -Layout.cloudPad + 2) }
+            area[n.id] = r
+            if let p = n.parent { area[p] = area[p].map { $0.union(r) } ?? r }
+        }
+        for n in layout.nodes {
+            guard let col = n.idea.cloud.flatMap({ NSColor(css: $0) }), let r = area[n.id] else { continue }
+            c.saveGState()
+            c.setAlpha(alpha(n))
+            let p = CGPath(roundedRect: r, cornerWidth: min(16, r.height / 2), cornerHeight: min(16, r.height / 2), transform: nil)
+            c.addPath(p); c.setFillColor(col.withAlphaComponent(0.16).cgColor); c.fillPath()
+            c.addPath(p); c.setStrokeColor(col.withAlphaComponent(0.8).cgColor); c.setLineWidth(1.4); c.setLineDash(phase: 0, lengths: [2, 4]); c.setLineCap(.round); c.strokePath()
+            c.restoreGState()
+        }
+    }
+
+    // MARK: flèches
+
+    struct Curve {
+        var a, k, b: CGPoint
+        func at(_ t: CGFloat) -> CGPoint {
+            let u = 1 - t
+            return CGPoint(x: u * u * a.x + 2 * u * t * k.x + t * t * b.x, y: u * u * a.y + 2 * u * t * k.y + t * t * b.y)
+        }
+        func distance(_ p: CGPoint) -> CGFloat { (0...40).map { let q = at(CGFloat($0) / 40); return hypot(q.x - p.x, q.y - p.y) }.min()! }
+    }
+
+    /// Une courbe qui passe au large, du côté opposé au centre, pour ne pas suivre les câbles.
+    static func curve(_ from: CGRect, _ to: CGRect) -> Curve {
+        let p = CGPoint(x: from.midX, y: from.midY), q = CGPoint(x: to.midX, y: to.midY)
+        let d = max(1, hypot(q.x - p.x, q.y - p.y)), mid = CGPoint(x: (p.x + q.x) / 2, y: (p.y + q.y) / 2)
+        var n = CGPoint(x: -(q.y - p.y) / d, y: (q.x - p.x) / d)
+        if n.x * mid.x + n.y * mid.y < 0 { n = CGPoint(x: -n.x, y: -n.y) }
+        let bulge = min(260, d * 0.3) + abs(n.x) * max(from.width, to.width) * 0.9
+        let k = CGPoint(x: mid.x + n.x * bulge, y: mid.y + n.y * bulge)
+        func edge(_ r: CGRect) -> CGPoint {
+            let r = r.insetBy(dx: -5, dy: -5), dx = k.x - r.midX, dy = k.y - r.midY
+            let t = min(abs(dx) < 0.01 ? .infinity : r.width / 2 / abs(dx), abs(dy) < 0.01 ? .infinity : r.height / 2 / abs(dy), 1)
+            return CGPoint(x: r.midX + dx * t, y: r.midY + dy * t)
+        }
+        return Curve(a: edge(from), k: k, b: edge(to))
+    }
+
+    func curve(_ a: Arrow) -> Curve? {
+        let f = layout.cover[a.from] ?? a.from, t = layout.cover[a.to] ?? a.to
+        guard f != t, let p = layout[f], let q = layout[t] else { return nil }
+        return Self.curve(frame(p), frame(q))
+    }
+
+    static func stroke(_ v: Curve, _ c: CGContext, color: NSColor, width: CGFloat, both: Bool, dashed: Bool) {
+        c.setStrokeColor(color.cgColor); c.setFillColor(color.cgColor); c.setLineWidth(width); c.setLineCap(.round)
+        c.setLineDash(phase: 0, lengths: dashed ? [6, 5] : [])
+        c.move(to: v.a); c.addQuadCurve(to: v.b, control: v.k); c.strokePath()
+        c.setLineDash(phase: 0, lengths: [])
+        func head(_ tip: CGPoint, _ back: CGPoint) {
+            let r = atan2(tip.y - back.y, tip.x - back.x), l: CGFloat = 9 + width
+            c.move(to: tip)
+            for s in [CGFloat(0.42), -0.42] { c.addLine(to: CGPoint(x: tip.x - l * cos(r + s), y: tip.y - l * sin(r + s))) }
+            c.closePath(); c.fillPath()
+        }
+        head(v.b, v.at(0.92))
+        if both { head(v.a, v.at(0.08)) }
+    }
+
+    private func draw(_ a: Arrow, _ c: CGContext) {
+        guard let v = curve(a) else { return }
+        let on = a.id == arrow, touches = selected == a.from || selected == a.to
+        let own = a.color.flatMap { NSColor(css: $0) } ?? palette.ink
+        c.saveGState()
+        if let hits, !hits.contains(a.from), !hits.contains(a.to) { c.setAlpha(0.2) }
+        Self.stroke(v, c, color: on ? Theme.accent : own.withAlphaComponent(touches ? 1 : 0.65), width: on || touches ? 2.2 : 1.5, both: a.both, dashed: true)
+        if !a.label.isEmpty, scale > 0.3 {
+            let at: [NSAttributedString.Key: Any] = [.font: Theme.mono(10.5, bold: on), .foregroundColor: on ? Theme.accent : palette.ink]
+            let m = v.at(0.5), s = (a.label as NSString).size(withAttributes: at), r = CGRect(x: m.x - s.width / 2 - 5, y: m.y - s.height / 2 - 2, width: s.width + 10, height: s.height + 4)
+            c.addPath(CGPath(roundedRect: r, cornerWidth: 4, cornerHeight: 4, transform: nil)); c.setFillColor(palette.paper.cgColor); c.fillPath()
+            (a.label as NSString).draw(at: CGPoint(x: r.minX + 5, y: r.minY + 2), withAttributes: at)
+        }
+        c.restoreGState()
     }
 
     private func alpha(_ n: Placed) -> CGFloat {
@@ -149,62 +304,94 @@ struct Renderer {
         if width > 2, scale > 0.35 { stroke(-width * 0.18, width * 0.2, shine) }
     }
 
+    static func outline(_ n: Placed, _ f: CGRect) -> CGPath {
+        switch n.idea.look.shape {
+        case .capsule: return CGPath(roundedRect: f, cornerWidth: min(f.width, f.height) / 2, cornerHeight: min(f.width, f.height) / 2, transform: nil)
+        case .rect: return CGPath(rect: f, transform: nil)
+        case .hexagon:
+            let e = min(12, f.width / 4), p = CGMutablePath()
+            p.addLines(between: [CGPoint(x: f.minX + e, y: f.minY), CGPoint(x: f.maxX - e, y: f.minY), CGPoint(x: f.maxX, y: f.midY),
+                                 CGPoint(x: f.maxX - e, y: f.maxY), CGPoint(x: f.minX + e, y: f.maxY), CGPoint(x: f.minX, y: f.midY)])
+            p.closeSubpath()
+            return p
+        default:
+            let r = min(n.depth == 0 ? 9 : n.depth == 1 ? 6 : 4, f.height / 2, f.width / 2)
+            return CGPath(roundedRect: f, cornerWidth: r, cornerHeight: r, transform: nil)
+        }
+    }
+
     private func node(_ c: CGContext, _ n: Placed, _ f: CGRect, lit: Bool) {
-        let isSel = n.id == selected, i = n.idea
-        let radius: CGFloat = n.depth == 0 ? 9 : n.depth == 1 ? 6 : 4
-        let shape = CGPath(roundedRect: f, cornerWidth: min(radius, f.height / 2), cornerHeight: min(radius, f.height / 2), transform: nil)
+        let i = n.idea, isSel = n.id == selected || chosen.contains(n.id), shape = Self.outline(n, f), ground = Self.ground(n, palette)
         func fill(_ p: CGPath, _ col: NSColor) { c.addPath(p); c.setFillColor(col.cgColor); c.fillPath() }
 
         // Prise jack, là où le câble arrive.
-        if n.depth > 0, n.depth < 3 {
+        if n.depth > 0, ground != nil, n.depth < 3 {
             let j = n.into(f), w: CGFloat = n.depth == 1 ? 11 : 7, h: CGFloat = n.depth == 1 ? 10 : 7
-            fill(CGPath(rect: CGRect(x: n.side > 0 ? j.x - w : j.x, y: j.y - h / 2, width: w, height: h), transform: nil),
-                 lit ? Theme.accent : palette.cable)
+            fill(CGPath(rect: CGRect(x: n.side > 0 ? j.x - w : j.x, y: j.y - h / 2, width: w, height: h), transform: nil), lit ? Theme.accent : cableColor(n))
         }
-
-        if n.depth < 3 {
+        if let ground {
+            let heavy = i.look.shape == nil && n.depth < 2
             c.saveGState()
-            if scale > 0.35 {
-                c.setShadow(offset: CGSize(width: 0, height: -(n.depth == 2 ? 1.5 : 4) * scale), blur: (n.depth == 2 ? 3 : 9) * scale,
-                            color: NSColor(white: 0, alpha: n.depth == 2 ? 0.16 : 0.32).cgColor)
+            if scale > 0.35, heavy || i.look.shape != .rect {
+                c.setShadow(offset: CGSize(width: 0, height: -(heavy ? 4 : 1.5) * scale), blur: (heavy ? 9 : 3) * scale, color: NSColor(white: 0, alpha: heavy ? 0.32 : 0.16).cgColor)
             }
-            fill(shape, n.depth == 2 ? palette.card : palette.box)
+            fill(shape, ground)
             c.restoreGState()
-            if n.depth == 2 { c.addPath(shape); c.setLineWidth(1); c.setStrokeColor(palette.edge.cgColor); c.strokePath() }
-        } else if isSel || n.id == editing {
-            fill(shape, palette.card)
-        }
+            if !heavy { c.addPath(shape); c.setLineWidth(1); c.setStrokeColor((n.edge.flatMap { NSColor(css: $0) } ?? palette.edge).cgColor); c.strokePath() }
+        } else if isSel || n.id == editing { fill(shape, palette.card) }
 
-        let st = Style.at(n.depth)
-        if st.strip > 0, scale > 0.3 {
+        let strip = Self.strip(i, n.depth)
+        if strip > 0, scale > 0.3 {
             c.saveGState()
             c.addPath(shape); c.clip()
-            if n.depth == 0 || n.side > 0 { weave(c, i.text, CGRect(x: f.minX, y: f.minY, width: st.strip, height: f.height)) }
-            if n.depth == 0 || n.side < 0 { weave(c, i.text, CGRect(x: f.maxX - st.strip, y: f.minY, width: st.strip, height: f.height)) }
+            let color = n.edge.flatMap { NSColor(css: $0) } ?? Theme.accent
+            if n.depth == 0 || n.side > 0 { Self.weave(c, i.text, CGRect(x: f.minX, y: f.minY, width: strip, height: f.height), color) }
+            if n.depth == 0 || n.side < 0 { Self.weave(c, i.text, CGRect(x: f.maxX - strip, y: f.minY, width: strip, height: f.height), color) }
             c.restoreGState()
         }
 
-        let ink = (n.depth < 2 ? palette.boxInk : palette.ink).withAlphaComponent(i.done ? 0.5 : 1), t = Self.textRect(n, f)
-        if n.id != editing {
-            if st.size * scale < 3.5 {
-                // De très loin, une ligne tient lieu de texte.
-                fill(CGPath(rect: CGRect(x: t.minX, y: t.midY - 2, width: t.width, height: 4), transform: nil), ink.withAlphaComponent(0.45))
-            } else {
-                var a = Self.attributes(n.depth, color: i.text.isEmpty ? ink.withAlphaComponent(0.4) : ink, done: i.done)
-                if i.text.isEmpty { a[.strikethroughStyle] = nil }
-                ((i.text.isEmpty ? "Idée" : i.text) as NSString)
-                    .draw(with: CGRect(x: t.minX, y: t.minY, width: t.width + 2, height: t.height + 4),
-                          options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: a)
+        let full = Self.ink(n, palette), ink = full.withAlphaComponent(i.done ? 0.5 : 1), t = Self.textRect(n, f), o = Self.shift(n, f), parts = Self.parts(i, n.depth)
+        if let p = i.picture {
+            let r = Self.pictureRect(n, f)
+            if let img = Pictures.image(p.id, images) {
+                img.draw(in: r, from: .zero, operation: .sourceOver, fraction: i.done ? 0.5 : 1, respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high.rawValue])
+            } else { fill(CGPath(rect: r, transform: nil), ink.withAlphaComponent(0.15)) }
+            if n.id == selected {
+                let g = Self.gripRect(n, f)
+                fill(CGPath(roundedRect: g, cornerWidth: 3, cornerHeight: 3, transform: nil), Theme.accent)
+                c.setStrokeColor(NSColor.white.cgColor); c.setLineWidth(1.4)
+                c.move(to: CGPoint(x: g.minX + 4, y: g.maxY - 4)); c.addLine(to: CGPoint(x: g.maxX - 4, y: g.minY + 4)); c.strokePath()
             }
         }
+        func write(_ s: String, _ r: CGRect, small: Bool, _ col: NSColor) {
+            guard !s.isEmpty else { return }
+            if Self.fontSize(i, n.depth) * scale * (small ? 0.82 : 1) < 3.5 {
+                // De très loin, une ligne tient lieu de texte.
+                fill(CGPath(rect: CGRect(x: r.minX, y: r.midY - 2, width: r.width, height: 4), transform: nil), col.withAlphaComponent(0.45))
+                return
+            }
+            (s as NSString).draw(with: CGRect(x: r.minX, y: r.minY, width: r.width + 2, height: r.height + 4), options: [.usesLineFragmentOrigin, .usesFontLeading],
+                                 attributes: Self.attributes(i, n.depth, color: col, small: small))
+        }
+        if n.id != editing { write(Self.placeholder(i), t, small: false, i.text.isEmpty ? ink.withAlphaComponent(0.4) : ink) }
+        write(i.detail, parts.detail.offsetBy(dx: o.x, dy: o.y), small: true, full.withAlphaComponent(0.72))
+        if !i.attributes.isEmpty {
+            let r = parts.table.offsetBy(dx: o.x, dy: o.y)
+            fill(CGPath(rect: CGRect(x: r.minX, y: r.minY - 3, width: r.width, height: 0.8), transform: nil), full.withAlphaComponent(0.35))
+            write(Self.table(i), r, small: true, full.withAlphaComponent(0.72))
+        }
+        var x = o.x + parts.marks.x
+        let my = o.y + parts.marks.y
         if i.lamp {
-            let r = CGRect(x: t.minX - 16, y: f.midY - 4.5, width: 9, height: 9)
+            let r = CGRect(x: x + 1, y: my - 4.5, width: 9, height: 9)
             c.saveGState()
             c.setShadow(offset: .zero, blur: 9 * scale, color: Theme.accent.cgColor)
             fill(CGPath(ellipseIn: r, transform: nil), Theme.accent)
             c.restoreGState()
             fill(CGPath(ellipseIn: CGRect(x: r.minX + 2, y: r.minY + 1.5, width: 3, height: 3), transform: nil), NSColor(white: 1, alpha: 0.7))
+            x += 17
         }
+        if scale > 0.2 { for name in i.icons { Stamps.draw(name, in: CGRect(x: x, y: my - 7.5, width: 15, height: 15), ink: full); x += 18 } }
         if scale > 0.3 {
             c.setStrokeColor(ink.withAlphaComponent(0.65).cgColor)
             c.setLineWidth(1.3)
@@ -223,13 +410,26 @@ struct Renderer {
                 c.strokePath()
             }
         }
+        if let s = i.sound, scale > 0.2 {
+            let on = playing == n.id
+            Player.draw(c, Self.waveRect(n, f), wave: Waves.get(s, home: home), on: on && !paused, progress: on ? progress : 0, ink: full)
+        }
+        if let s = i.time, scale > 0.3 {
+            let r = CGRect(x: Self.noteRect(n, f).minX + (i.note.isEmpty ? 0 : 18) + 2, y: my - 7, width: Self.chipWidth(s), height: 14)
+            // Pleine quand on l'a fixée, en creux quand elle vient du son.
+            let box = CGPath(roundedRect: r.insetBy(dx: 0.5, dy: 0.5), cornerWidth: 3, cornerHeight: 3, transform: nil)
+            if i.seconds != nil { fill(box, full.withAlphaComponent(0.14)) }
+            c.addPath(box); c.setLineWidth(0.8); c.setStrokeColor(full.withAlphaComponent(0.4).cgColor); c.strokePath()
+            var a = Self.chipType
+            a[.foregroundColor] = full.withAlphaComponent(0.85)
+            (Clock.text(s) as NSString).draw(at: CGPoint(x: r.minX + 4.5, y: r.minY + 1.5), withAttributes: a)
+        }
         if isSel {
-            let r = f.insetBy(dx: -3.5, dy: -3.5)
-            c.addPath(CGPath(roundedRect: r, cornerWidth: radius + 3, cornerHeight: radius + 3, transform: nil))
+            c.addPath(Self.outline(n, f.insetBy(dx: -3.5, dy: -3.5)))
             c.setLineWidth(max(2, 1.5 / scale)); c.setStrokeColor(Theme.accent.cgColor); c.strokePath()
         }
         // Pastille.
-        let hot = isSel || n.id == hovered
+        let hot = n.id == selected || n.id == hovered
         guard n.hidden > 0 || (hot && n.depth > 0 && editing == nil) else { return }
         let k = Self.knobRect(n, f)
         let kp = CGPath(roundedRect: k, cornerWidth: 9, cornerHeight: 9, transform: nil)
@@ -243,13 +443,13 @@ struct Renderer {
     }
 
     /// Trame Bayer tirée du titre : chaque branche a la sienne, toujours la même.
-    private func weave(_ c: CGContext, _ text: String, _ r: CGRect) {
-        let cell: CGFloat = 2, cols = Int(r.width / cell), rows = Int(ceil(r.height / cell)), m = Motif(text)
+    static func weave(_ c: CGContext, _ text: String, _ r: CGRect, _ color: NSColor, cell: CGFloat = 2) {
+        let cols = Int(r.width / cell), rows = Int(ceil(r.height / cell)), m = Motif(text)
         var dots: [CGRect] = []
         for y in 0..<rows { for x in 0..<cols where m.dot(x, y, of: cols, rows) {
             dots.append(CGRect(x: r.minX + CGFloat(x) * cell, y: r.minY + CGFloat(y) * cell, width: cell, height: cell))
         } }
-        c.setFillColor(Theme.accent.cgColor)
+        c.setFillColor(color.cgColor)
         c.fill(dots)
     }
 
@@ -276,7 +476,17 @@ struct Renderer {
     static func forExport(_ map: MindMap, night: Bool) -> Renderer {
         var r = Renderer(layout: Layout(map, size: size))
         r.palette = night ? .night : .day
+        r.images = map.images
+        r.arrows = map.arrows
         return r
+    }
+
+    /// Page d'impression : la carte entière, centrée dans `box`, contexte déjà retourné.
+    func fit(_ c: CGContext, in box: CGRect) {
+        let a = area, k = min(box.width / a.width, box.height / a.height)
+        c.translateBy(x: box.midX - a.midX * k, y: box.midY - a.midY * k)
+        c.scaleBy(x: k, y: k)
+        draw(c)
     }
 
     private func page(_ c: CGContext, _ area: CGRect) {
@@ -290,7 +500,12 @@ struct Renderer {
         NSGraphicsContext.restoreGraphicsState()
     }
 
-    private var area: CGRect { layout.bounds.insetBy(dx: -60, dy: -60).integral }
+    /// Toute la carte, flèches et nuages compris, avec une marge.
+    var area: CGRect {
+        var r = layout.bounds.insetBy(dx: -Layout.cloudPad * 2, dy: -Layout.cloudPad * 2)
+        for a in arrows { if let v = curve(a) { for k in 0...10 { r = r.union(CGRect(origin: v.at(CGFloat(k) / 10), size: .zero).insetBy(dx: -20, dy: -14)) } } }
+        return r.insetBy(dx: -40, dy: -40).integral
+    }
 
     func pdf() -> Data? {
         let out = NSMutableData()
