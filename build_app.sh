@@ -4,7 +4,7 @@
 #   bash build_app.sh --install  → copie aussi dans ~/Applications
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-BUILD="$HERE/build"; APP="$BUILD/Ramure.app"; VERSION="1.9.1"
+BUILD="$HERE/build"; APP="$BUILD/Ramure.app"; VERSION="1.10.0"
 mkdir -p "$BUILD"
 
 echo "▸ compilation (arm64 + x86_64)"

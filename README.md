@@ -38,15 +38,24 @@ Freeplane sait tout faire, mais il n'est pas beau. Ramure part de l'inverse : l'
 
 ## Attraper une idée au vol
 
-<img src="docs/eclair.png" width="640" alt="Le boîtier de saisie éclair">
+![On note une idée par-dessus une autre app, elle attend dans la carte](docs/eclair.gif)
 
 **⌃⌥I**, depuis n'importe quelle app. Tu écris, Retour, c'est rangé dans la branche « À ranger » de ta carte. Tu n'as pas quitté ce que tu faisais. Ramure doit être ouverte ; aucune autorisation n'est demandée.
 
 ## Habiller d'un seul geste
 
-![La boîte à styles, réglée sur tout un niveau](docs/styles.png)
+![En quelques clics, tout un niveau change de forme et de couleur](docs/niveau.gif)
 
 Couleurs, formes et lettres se règlent pour une idée, ou pour **tout un niveau** d'un coup. Les idées à venir suivent.
+
+## Montrer sa carte
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/pousse-nuit.gif">
+  <img src="docs/pousse-jour.gif" alt="La carte se construit toute seule, idée après idée">
+</picture>
+
+Ramure en fait un **GIF animé** où la carte pousse toute seule, idée après idée. Celui-ci en sort tel quel. Il pèse en général moins d'un mégaoctet : à glisser dans un message, un site ou un README.
 
 ## Et si ta carte sert à autre chose
 
@@ -54,11 +63,11 @@ Ces outils restent dans les menus tant que tu ne les appelles pas.
 
 ### Mener une partie de jeu de rôle
 
-| Ton écran | Celui des joueurs |
-|---|---|
-| ![L'écran du MJ : dés, combat, journal](docs/mj.png) | ![La même carte sans les secrets](docs/joueurs.png) |
+![Une idée dévoilée surgit chez les joueurs ; les points de vie du drone, non](docs/voile.gif)
 
 Voile une branche : elle disparaît chez les joueurs. Écris `*PV` au lieu de `PV`, et les points de vie d'un adversaire restent entre toi et ta carte. Dés, pile ou face, combat au tour par tour et journal sont sous la carte. → [Guide](docs/GUIDE.md#mener-une-partie)
+
+![L'écran du MJ : dés, combat, journal](docs/mj.png)
 
 ### Noter un patch de synthé
 
@@ -101,7 +110,7 @@ La carte d'accueil de l'app rappelle l'essentiel, et le guide donne [tous les ra
 ## Tes fichiers
 
 - **Ouvre** : Ramure, Freeplane et FreeMind (`.mm`), OPML, Markdown, texte indenté.
-- **Exporte** : PDF, PNG, page web, Markdown, texte, `.mm`, OPML.
+- **Exporte** : PDF, PNG, GIF animé, page web, Markdown, texte, `.mm`, OPML.
 
 Une carte `.ramure` est du JSON lisible. Un import crée toujours une nouvelle carte : l'original n'est jamais modifié.
 
@@ -135,6 +144,7 @@ Swift et AppKit, aucune dépendance. Les Command Line Tools suffisent, pas besoi
 ```bash
 Ramure --selftest                               # contrôles automatiques
 Ramure --export carte.mm carte.pdf --nuit       # convertir sans ouvrir de fenêtre
+Ramure --export carte.ramure carte.gif          # la carte qui pousse
 Ramure --canon dossier carte.ramure             # lister ce qui diverge des fiches
 ```
 

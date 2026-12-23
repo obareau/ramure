@@ -210,7 +210,18 @@ Rouge : audio. Bleu : CV. Jaune : gate. Vert : MIDI. Le type est deviné d'aprè
 ## Fichiers
 
 - **Ouvrir** : `.ramure`, Freeplane et FreeMind (`.mm`), OPML, Markdown, texte indenté. Un import devient toujours une nouvelle carte : l'original n'est jamais modifié.
-- **Exporter** : PDF, PNG, page web, Markdown, texte, `.mm`, OPML.
+- **Exporter** : PDF, PNG, GIF animé, page web, Markdown, texte, `.mm`, OPML.
+
+### La carte qui pousse
+
+![Une carte qui se construit toute seule](pousse-jour.gif)
+
+Fichier → Exporter → **Carte qui pousse, GIF animé…** : la carte se construit branche après branche, puis reste affichée trois secondes et recommence.
+
+- **L'ordre** est celui de la carte, de haut en bas : d'abord le côté droit, puis le gauche. Les flèches arrivent dès que leurs deux idées sont là.
+- **Le papier**, noir ou ivoire, est celui de l'écran.
+- **Une branche repliée** reste repliée. Sur une grande carte, replie ce qui n'est pas utile : le reste sera plus lisible.
+- **Les idées voilées** n'y sont pas, sauf si tu décoches « Version joueurs ».
 
 ## Tous les raccourcis
 

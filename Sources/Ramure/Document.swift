@@ -1115,7 +1115,17 @@ final class MapWindow: NSWindowController, NSWindowDelegate, NSSearchFieldDelega
         }
         p.beginSheetModal(for: window) { [weak self] r in
             guard r == .OK, let url = p.url, let self else { return }
-            do { try Self.write(safe.state == .on ? self.editor.map.forPlayers : self.editor.map, ext: ext, night: self.canvas.night, to: url) } catch { NSAlert(error: error).beginSheetModal(for: window) }
+            let map = safe.state == .on ? self.editor.map.forPlayers : self.editor.map, night = self.canvas.night
+            if ext == "gif" {
+                // Le panneau d'enregistrement doit être parti avant qu'une autre feuille n'arrive.
+                p.orderOut(nil)
+                guard let g = Grow(map, night: night) else { NSAlert(error: CocoaError(.fileWriteUnknown)).beginSheetModal(for: window); return }
+                GrowSheet.run(g, over: window) { d in
+                    do { try d?.write(to: url, options: .atomic) } catch { NSAlert(error: error).beginSheetModal(for: window) }
+                }
+                return
+            }
+            do { try Self.write(map, ext: ext, night: night, to: url) } catch { NSAlert(error: error).beginSheetModal(for: window) }
         }
     }
 
@@ -1124,6 +1134,7 @@ final class MapWindow: NSWindowController, NSWindowDelegate, NSSearchFieldDelega
         switch ext {
         case "pdf": d = Renderer.forExport(map, night: night).pdf()
         case "png": d = Renderer.forExport(map, night: night).png()
+        case "gif": d = Grow.data(map, night: night)
         case "md": d = Data(Formats.markdown(map.root).utf8)
         case "opml": d = Data(Formats.opml(map.root).utf8)
         case "mm":

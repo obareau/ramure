@@ -134,6 +134,7 @@ enum SelfTest {
         placing(check)
         bracing(check)
         leveling(check)
+        growing(check)
         flashing(check)
         master(check)
         lore(check)
@@ -366,6 +367,41 @@ enum SelfTest {
         press(HotKey.signature); press(0x41414141)
         h.set(nil)
         check(ok && hits == 1, "saisie éclair : le raccourci répond, et lui seul")
+    }
+
+    private static func growing(_ check: (Bool, String) -> Void) {
+        var m = MindMap(root: Idea("centre", [Idea("a", [Idea("a1"), Idea("a2")]), Idea("b", [Idea("b1")]), Idea("secret", [Idea("caché")])]))
+        let k = m.root.children, a1 = k[0].children[0].id, b1 = k[1].children[0].id
+        m.twoSided = true
+        m.root.mutate(k[1].id) { $0.side = -1; $0.cloud = "#E9B93A"; $0.look.fill = "#2F8F8B" }
+        m.root.mutate(k[2].id) { $0.secret = true }
+        m.arrows = [Arrow(from: a1, to: b1, label: "va", color: "#D64533")]
+        guard let g = Grow(m, night: false) else { check(false, "carte qui pousse : se prépare"); return }
+        let early = g.pose(0), late = g.pose(99), l = Layout(m, size: Renderer.size)
+        check(l.nodes.allSatisfy { ($0.parent == nil) == (early.fades[$0.id] != 0) }, "carte qui pousse : au début, le centre seul")
+        check(late.fades.isEmpty && l.nodes.allSatisfy { late.frames[$0.id] == $0.frame }, "carte qui pousse : à la fin, chaque idée est à sa place")
+        check(stride(from: 0.0, to: 4, by: 0.05).allSatisfy { t in let p = g.pose(t); return l.nodes.allSatisfy { n in n.parent == nil || p.fades[n.id] == 0 || p.fades[n.parent!] != 0 } }, "carte qui pousse : jamais un enfant avant son parent")
+        while g.step() {}
+        let d = g.data
+        guard let s = CGImageSourceCreateWithData(d as CFData, nil), CGImageSourceGetStatus(s) == .statusComplete else { check(false, "carte qui pousse : GIF lisible"); return }
+        let n = CGImageSourceGetCount(s)
+        func wait(_ i: Int) -> Double { ((CGImageSourceCopyPropertiesAtIndex(s, i, nil) as? [CFString: Any])?[kCGImagePropertyGIFDictionary] as? [CFString: Any])?[kCGImagePropertyGIFUnclampedDelayTime] as? Double ?? 0 }
+        check(n > 20 && (0..<n).allSatisfy { CGImageSourceCreateImageAtIndex(s, $0, nil) != nil } && wait(n - 1) >= 3, "carte qui pousse : GIF lisible, \(n) images, la dernière reste")
+        // La dernière image, reconstruite par le lecteur du système, doit être la carte elle-même.
+        func pixels(_ i: CGImage, _ w: Int, _ h: Int) -> [UInt8] {
+            var b = [UInt8](repeating: 0, count: w * h * 4)
+            CGContext(data: &b, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: i.colorSpace ?? CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!.draw(i, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return b
+        }
+        if let e = CGImageSourceCreateImageAtIndex(s, n - 1, nil), let p = Renderer.forExport(m, night: false).png(), let q = NSBitmapImageRep(data: p)?.cgImage {
+            let x = pixels(e, e.width, e.height), y = pixels(q, e.width, e.height)
+            let off = zip(x, y).reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) }
+            check(Double(off) / Double(x.count) < 2, "carte qui pousse : la dernière image est la carte (écart \(String(format: "%.2f", Double(off) / Double(x.count))))")
+        } else { check(false, "carte qui pousse : dernière image") }
+        check(Grow.data(m, night: false) == d, "carte qui pousse : même carte, même fichier")
+        let seen = Grow(m.forPlayers, night: true)!
+        check(seen.pose(99).frames.count == l.nodes.count - 2, "carte qui pousse : rien de voilé en version joueurs")
+        check(Grow.data(MindMap(root: Idea("seule")), night: true).flatMap { CGImageSourceCreateWithData($0 as CFData, nil) }.map(CGImageSourceGetCount) == 1, "carte qui pousse : une idée seule donne une image")
     }
 
     private static func leveling(_ check: (Bool, String) -> Void) {

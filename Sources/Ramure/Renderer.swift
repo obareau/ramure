@@ -174,6 +174,7 @@ struct Renderer {
     var palette = Palette.day
     var frames: [UUID: CGRect] = [:]
     var fades: [UUID: CGFloat] = [:]
+    var arrowFades: [UUID: CGFloat] = [:]
     var parents: Set<UUID> = []
     var images: [String: Data] = [:]
     var arrows: [Arrow] = []
@@ -210,7 +211,7 @@ struct Renderer {
         let hooks = self.hooks()
         // Les câbles d'abord, le chemin allumé par-dessus les autres.
         for pass in [false, true] {
-            for n in layout.nodes where lit.contains(n.id) == pass {
+            for n in layout.nodes where lit.contains(n.id) == pass && fades[n.id] != 0 {
                 guard let pid = n.parent, let p = layout[pid] else { continue }
                 if let h = hooks[n.id] {
                     let b = n.into(frame(n))
@@ -234,7 +235,7 @@ struct Renderer {
                 c.restoreGState()
             }
         }
-        for n in layout.nodes {
+        for n in layout.nodes where fades[n.id] != 0 {
             let f = frame(n)
             if let clip, !f.insetBy(dx: -40, dy: -20).intersects(clip) { continue }
             c.saveGState()
@@ -414,7 +415,7 @@ struct Renderer {
         let own = a.color.flatMap { NSColor(css: $0) } ?? palette.ink
         c.saveGState()
         let dim = hits.map { !$0.contains(a.from) && !$0.contains(a.to) } ?? false
-        c.setAlpha(dim ? 0.2 : patching && a.kind == nil ? 0.3 : 1)
+        c.setAlpha((dim ? 0.2 : patching && a.kind == nil ? 0.3 : 1) * (arrowFades[a.id] ?? 1))
         if let k = a.kind { Self.patch(v, c, color: a.color.flatMap { NSColor(css: $0) } ?? NSColor(css: k.css)!, on: on, scale: scale) }
         else { Self.stroke(v, c, color: on ? Theme.accent : own.withAlphaComponent(touches ? 1 : 0.65), width: on || touches ? 2.2 : 1.5, both: a.both, dashed: true) }
         // En mode patch, chaque câble dit ce qu'il porte : la couleur ne suffit pas.
@@ -683,7 +684,7 @@ struct Renderer {
         draw(c)
     }
 
-    private func page(_ c: CGContext, _ area: CGRect) {
+    func page(_ c: CGContext, _ area: CGRect) {
         // Contexte brut, y vers le haut : on le retourne pour dessiner comme à l'écran.
         c.translateBy(x: -area.minX, y: area.maxY)
         c.scaleBy(x: 1, y: -1)

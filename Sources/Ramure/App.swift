@@ -179,7 +179,7 @@ enum MainMenu {
     static func build(_ d: AppDelegate) -> NSMenu {
         let recent = NSMenu(title: "Ouvrir l'élément récent")
         recent.delegate = d
-        let exports = menu("Exporter", [("PDF…", "pdf"), ("Image PNG…", "png"), ("Page web…", "html"), ("Markdown…", "md"), ("Texte indenté…", "txt"), ("Freeplane (.mm)…", "mm"), ("OPML…", "opml")].map {
+        let exports = menu("Exporter", [("PDF…", "pdf"), ("Image PNG…", "png"), ("Carte qui pousse, GIF animé…", "gif"), ("Page web…", "html"), ("Markdown…", "md"), ("Texte indenté…", "txt"), ("Freeplane (.mm)…", "mm"), ("OPML…", "opml")].map {
             let i = item($0.0, #selector(W.export(_:))); i.representedObject = $0.1; return i
         })
         let open = item("Ouvrir…", #selector(AppDelegate.openAny), "o"), tour = item("Carte de découverte", #selector(AppDelegate.showTour))
