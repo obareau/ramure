@@ -1,0 +1,153 @@
+import AppKit
+import UniformTypeIdentifiers
+
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    private let documents = Documents() // le premier créé devient le contrôleur partagé
+
+    func applicationWillFinishLaunching(_ n: Notification) { NSApp.mainMenu = MainMenu.build(self) }
+
+    func applicationDidFinishLaunching(_ n: Notification) {
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    /// Au tout premier lancement, la carte de découverte ; ensuite, une carte vierge.
+    func applicationOpenUntitledFile(_ app: NSApplication) -> Bool {
+        if !UserDefaults.standard.bool(forKey: "decouverte") {
+            UserDefaults.standard.set(true, forKey: "decouverte")
+            showTour(nil)
+        } else { documents.newDocument(nil) }
+        return true
+    }
+
+    func applicationShouldTerminate(_ app: NSApplication) -> NSApplication.TerminateReply {
+        documents.documents.forEach { ($0.windowControllers.first as? MapWindow)?.settle() }
+        return .terminateNow
+    }
+
+    @objc func showTour(_ sender: Any?) { _ = try? documents.add(MindMap(root: Tour.map), changed: false) }
+
+    @objc func openAny(_ sender: Any?) {
+        let p = NSOpenPanel()
+        p.allowsMultipleSelection = true
+        p.allowedContentTypes = ([MapDocument.typeName].compactMap { UTType($0) }) + (["ramure"] + Formats.foreign).compactMap { UTType(filenameExtension: $0) }
+        p.message = "Carte Ramure, Freeplane (.mm), OPML, Markdown ou texte indenté"
+        guard p.runModal() == .OK else { return }
+        p.urls.forEach(open)
+    }
+
+    private func open(_ url: URL) {
+        documents.openDocument(withContentsOf: url, display: true) { _, _, e in if let e { NSApp.presentError(e) } }
+    }
+
+    // MARK: fichiers récents
+
+    func menuNeedsUpdate(_ m: NSMenu) {
+        m.removeAllItems()
+        for u in documents.recentDocumentURLs {
+            let i = m.addItem(withTitle: u.lastPathComponent, action: #selector(openRecent), keyEquivalent: "")
+            i.target = self; i.representedObject = u
+        }
+        if m.items.isEmpty { m.addItem(withTitle: "Aucun", action: nil, keyEquivalent: "") }
+        else { m.addItem(.separator()); m.addItem(withTitle: "Effacer la liste", action: #selector(NSDocumentController.clearRecentDocuments(_:)), keyEquivalent: "").target = documents }
+    }
+    @objc private func openRecent(_ s: NSMenuItem) { if let u = s.representedObject as? URL { open(u) } }
+}
+
+enum MainMenu {
+    typealias W = MapWindow
+    private static func item(_ t: String, _ a: Selector?, _ k: String = "", _ m: NSEvent.ModifierFlags = .command) -> NSMenuItem {
+        let i = NSMenuItem(title: t, action: a, keyEquivalent: k)
+        i.keyEquivalentModifierMask = k.isEmpty ? [] : m
+        return i
+    }
+    private static func menu(_ t: String, _ items: [NSMenuItem]) -> NSMenu {
+        let m = NSMenu(title: t)
+        items.forEach(m.addItem)
+        return m
+    }
+    private static func sub(_ m: NSMenu) -> NSMenuItem { let i = NSMenuItem(title: m.title, action: nil, keyEquivalent: ""); i.submenu = m; return i }
+    private static var bar: NSMenuItem { .separator() }
+    private static func arrow(_ c: Int) -> String { String(UnicodeScalar(c)!) }
+
+    /// Le menu « Idée », aussi servi au clic droit.
+    static func idea() -> NSMenu {
+        menu("Idée", [
+            item("Ajouter un enfant (Tab)", #selector(W.addChild)), item("Ajouter une sœur (Retour)", #selector(W.addSister)),
+            item("Modifier le texte", #selector(W.editIdea), "\r"), item("Dupliquer la branche", #selector(W.duplicateIdea), "d"), bar,
+            item("Voyant", #selector(W.toggleLamp), "l"), item("Fait", #selector(W.toggleDone), "k"),
+            item("Note et lien", #selector(W.toggleNote), "i"), item("Ouvrir le lien", #selector(W.openLink), "o", [.command, .shift]), bar,
+            item("Replier la branche", #selector(W.toggleFold)),
+            item("Monter", #selector(W.moveUp2), arrow(NSUpArrowFunctionKey)), item("Descendre", #selector(W.moveDown2), arrow(NSDownArrowFunctionKey)),
+            item("Déplacer vers la gauche", #selector(W.moveLeft2), arrow(NSLeftArrowFunctionKey)),
+            item("Déplacer vers la droite", #selector(W.moveRight2), arrow(NSRightArrowFunctionKey)), bar,
+            item("Supprimer", #selector(NSText.delete(_:))),
+        ])
+    }
+
+    static func build(_ d: AppDelegate) -> NSMenu {
+        let recent = NSMenu(title: "Ouvrir l'élément récent")
+        recent.delegate = d
+        let exports = menu("Exporter", [("PDF…", "pdf"), ("Image PNG…", "png"), ("Markdown…", "md"), ("Freeplane (.mm)…", "mm"), ("OPML…", "opml")].map {
+            let i = item($0.0, #selector(W.export(_:))); i.representedObject = $0.1; return i
+        })
+        let open = item("Ouvrir…", #selector(AppDelegate.openAny), "o"), tour = item("Carte de découverte", #selector(AppDelegate.showTour))
+        open.target = d; tour.target = d
+        let levels = [1, 2, 3, 0].map { n -> NSMenuItem in
+            let i = item(n == 0 ? "Tout déplier" : "Afficher \(n) niveau\(n > 1 ? "x" : "")", #selector(W.showLevels(_:)), "\(n)", n == 0 ? [.command, .option] : .command)
+            i.tag = n
+            return i
+        }
+        let window = menu("Fenêtre", [item("Placer dans le Dock", #selector(NSWindow.performMiniaturize(_:)), "m"), item("Réduire/agrandir", #selector(NSWindow.performZoom(_:)))])
+        NSApp.windowsMenu = window
+        return menu("", [
+            sub(menu("Ramure", [
+                item("À propos de Ramure", #selector(NSApplication.orderFrontStandardAboutPanel(_:))), bar,
+                item("Masquer Ramure", #selector(NSApplication.hide(_:)), "h"), item("Masquer les autres", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]), bar,
+                item("Quitter Ramure", #selector(NSApplication.terminate(_:)), "q"),
+            ])),
+            sub(menu("Fichier", [
+                item("Nouvelle carte", #selector(NSDocumentController.newDocument(_:)), "n"), open, sub(recent), bar,
+                item("Fermer", #selector(NSWindow.performClose(_:)), "w"), item("Enregistrer…", #selector(NSDocument.save(_:)), "s"),
+                item("Dupliquer", #selector(NSDocument.duplicate(_:)), "s", [.command, .shift]), item("Renommer…", #selector(NSDocument.rename(_:))),
+                item("Déplacer vers…", #selector(NSDocument.move(_:))), item("Revenir à la version enregistrée", #selector(NSDocument.revertToSaved(_:))), bar, sub(exports),
+            ])),
+            sub(menu("Édition", [
+                item("Annuler", Selector(("undo:")), "z"), item("Rétablir", Selector(("redo:")), "z", [.command, .shift]), bar,
+                item("Couper", #selector(NSText.cut(_:)), "x"), item("Copier", #selector(NSText.copy(_:)), "c"), item("Coller", #selector(NSText.paste(_:)), "v"),
+                item("Tout sélectionner", #selector(NSText.selectAll(_:)), "a"), bar, item("Chercher", #selector(W.startSearch), "f"),
+            ])),
+            sub(idea()),
+            sub(menu("Affichage", [
+                item("Voir toute la carte", #selector(W.fitMap), "0"), item("Agrandir", #selector(W.zoomIn), "+"), item("Réduire", #selector(W.zoomOut), "-"), bar,
+            ] + levels + [bar, item("Branches des deux côtés", #selector(W.toggleSides)), item("Papier de nuit", #selector(W.toggleNight), "n", [.command, .option]), bar,
+                          item("Plein écran", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control])])),
+            sub(window), sub(menu("Aide", [tour])),
+        ])
+    }
+}
+
+/// Carte montrée au premier lancement : elle explique l'outil en étant l'outil.
+enum Tour {
+    static var map: Idea {
+        Idea("Ramure,\nune idée en appelle une autre", [
+            Idea("Écrire", [
+                Idea("Tab : une idée enfant"), Idea("Retour : une idée sœur"),
+                Idea("Taper remplace, F2 modifie", [Idea("Échap abandonne"), Idea("⇧ Retour va à la ligne")]),
+            ]),
+            Idea("Ranger", [
+                Idea("Glisser une idée emporte toute sa branche"), Idea("⌘ + flèches la déplacent au clavier"),
+                Idea("Espace replie la branche", [Idea("⌘1 ⌘2 ⌘3 règlent la profondeur")]),
+            ]),
+            Idea("Marquer", [
+                Idea("Le voyant dit « important »", lamp: true), Idea("Une idée faite se raye", done: true),
+                Idea("Chaque idée a sa note", note: "Ouvre la fiche avec ⌘I.\n\nIci tu peux écrire long, la carte reste lisible."),
+            ]),
+            Idea("Se déplacer", [
+                Idea("Deux doigts pour glisser, pincer pour zoomer"), Idea("⌘0 cadre toute la carte"), Idea("⌘F cherche, Retour passe au suivant"),
+            ]),
+            Idea("Échanger", [
+                Idea("Ouvre Freeplane, OPML, Markdown"), Idea("Exporte en PDF et PNG"), Idea("Colle un texte indenté : il devient une branche"),
+            ]),
+        ])
+    }
+}
