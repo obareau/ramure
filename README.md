@@ -1,119 +1,147 @@
+<div align="center">
+
+<img src="docs/icone.png" width="112" alt="">
+
 # Ramure
 
-Cartes mentales pour macOS (12.3 et suivants, Apple Silicon et Intel). AppKit pur, sans dépendance.
+**Des cartes mentales qui donnent envie d'écrire.**
 
-L'idée centrale est un boîtier, les branches sont des câbles : le chemin du centre à l'idée choisie s'allume en orange. Chaque branche principale porte une trame tirée de son titre.
+Une app Mac native, sans compte, sans abonnement, sans réseau.<br>
+Tes cartes sont des fichiers à toi, et elle ouvre ceux de Freeplane.
 
-![Une carte](docs/carte.png)
+[**Télécharger**](https://github.com/obareau/ramure/releases/latest) · [Guide complet](docs/GUIDE.md) · [Nouveautés](https://github.com/obareau/ramure/releases)
 
-Chaque idée peut recevoir une couleur de texte, de fond, de câble, un nuage, une forme, des tampons, une image, un détail, des attributs, une note et un lien. Des flèches relient deux idées, où qu'elles soient. Une accolade réunit plusieurs idées voisines sous un résumé. L'allure se règle idée par idée, ou d'un coup pour tout un niveau.
+macOS 12.3 ou plus récent · Apple Silicon et Intel · licence MIT
 
-![La boîte à styles, réglée sur un niveau](docs/styles.jpg)
+</div>
+
+![Une carte se construit au clavier : idées, accolade, flèche, style, papier noir](docs/demo.gif)
+
+## Pourquoi une de plus
+
+Freeplane sait tout faire, mais il n'est pas beau. Ramure part de l'inverse : l'idée centrale est un boîtier, les branches sont des câbles, et le chemin jusqu'à l'idée choisie s'allume. Chaque branche porte une trame tirée de son titre : on la reconnaît avant de l'avoir lue.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/ramure-nuit.png">
+  <img src="docs/ramure-jour.png" alt="Une carte avec jauge, tampons, accolade et flèche">
+</picture>
+
+## Écrire sans lâcher le clavier
+
+**Tab** ajoute une idée dessous, **Retour** une idée à côté. Tout le reste attend que tu en aies besoin.
+
+- **Réunir** : une accolade rassemble des idées voisines sous une conclusion.
+- **Relier** : une flèche va d'une idée à une autre, où qu'elles soient.
+- **Poser** : une idée se range toute seule, ou reste exactement où tu la lâches.
+- **Marquer** : important, fait, tampons, jauges, images, sons, notes et liens.
+- **Retrouver** : chercher, filtrer, isoler une branche, replier le reste.
+
+## Attraper une idée au vol
+
+<img src="docs/eclair.png" width="640" alt="Le boîtier de saisie éclair">
+
+**⌃⌥I**, depuis n'importe quelle app. Tu écris, Retour, c'est rangé dans la branche « À ranger » de ta carte. Tu n'as pas quitté ce que tu faisais. Ramure doit être ouverte ; aucune autorisation n'est demandée.
+
+## Habiller d'un seul geste
+
+![La boîte à styles, réglée sur tout un niveau](docs/styles.png)
+
+Couleurs, formes et lettres se règlent pour une idée, ou pour **tout un niveau** d'un coup. Les idées à venir suivent.
+
+## Et si ta carte sert à autre chose
+
+Ces outils restent dans les menus tant que tu ne les appelles pas.
+
+### Mener une partie de jeu de rôle
+
+| Ton écran | Celui des joueurs |
+|---|---|
+| ![L'écran du MJ : dés, combat, journal](docs/mj.png) | ![La même carte sans les secrets](docs/joueurs.png) |
+
+Voile une branche : elle disparaît chez les joueurs. Écris `*PV` au lieu de `PV`, et les points de vie d'un adversaire restent entre toi et ta carte. Dés, pile ou face, combat au tour par tour et journal sont sous la carte. → [Guide](docs/GUIDE.md#mener-une-partie)
+
+### Noter un patch de synthé
+
+![Des modules reliés par des câbles de couleur](docs/patch.png)
+
+Une idée devient un module avec ses prises ; on tire les câbles audio, CV, gate et MIDI. Ramure en fait une feuille à recopier. → [Guide](docs/GUIDE.md#patcher)
+
+### Et encore
+
+- **Passer à l'antenne** : dérouler la carte en grand, au chronomètre, avec les sons. → [Guide](docs/GUIDE.md#passer-à-lantenne)
+- **Vérifier avec le canon** : lier les idées à des fiches Markdown, un coffre Obsidian par exemple, et voir ce qui ne concorde plus. → [Guide](docs/GUIDE.md#vérifier-avec-le-canon)
 
 ## Installer
 
-Télécharger le zip de la [dernière version](https://github.com/obareau/ramure/releases/latest) et glisser **Ramure.app** dans Applications. L'app n'est pas notarisée par Apple : à la première ouverture, passer par Réglages Système → Confidentialité et sécurité → **Ouvrir quand même**.
+1. Télécharge le zip de la [dernière version](https://github.com/obareau/ramure/releases/latest).
+2. Glisse **Ramure.app** dans Applications et ouvre-la.
+3. macOS la bloque, car elle n'est pas notarisée par Apple. Va dans Réglages Système → Confidentialité et sécurité → **Ouvrir quand même**. C'est à refaire à chaque nouvelle version.
 
-Le [guide complet](docs/GUIDE.md) explique tout, pas à pas. Il est aussi dans l'app : Aide → Guide de Ramure.
-
-## Clavier
-
-| Touche | Effet |
-|---|---|
-| Tab / Retour / ⇧Retour | idée enfant / sœur après / sœur avant |
-| taper, F2 ou ⌘Retour | remplacer, modifier le texte |
-| Échap | abandonner la saisie |
-| flèches, ⌘ + flèches | se déplacer, déplacer la branche |
-| Espace, ⌘1 à ⌘3, ⌥⌘0 | replier, choisir la profondeur, tout déplier |
-| ⌘L, ⌘K, ⌘I | voyant, fait, fiche (note, détail, attributs, lien) |
-| ⌘T, ⌘B | boîte à styles, gras |
-| ⌘J | tirer une flèche vers une autre idée |
-| ⇧⌘J | réunir les idées choisies sous une accolade |
-| ⌃⌥I, partout | saisie éclair |
-| ⌥⌘C | mode patch |
-| ⌥⌘R, ⌘R, ⇧⌘R | écran du MJ, tirer au sort, pile ou face |
-| ⇧⌘K, ⌥⌘K | lier à une fiche du canon, voir ce qui diverge |
-| ⌥⌘B | isoler la branche, revenir à toute la carte |
-| ⌘[ et ⌘] | idée précédente, suivante |
-| ⌘F, ⌥⌘F, ⇧⌘F | chercher, n'afficher que les résultats, remplacer |
-| ⌘0 | voir toute la carte |
-
-À la souris : glisser une idée emporte sa branche, double-clic pour écrire, pincer ou ⌘ + molette pour zoomer. ⌘ + clic choisit plusieurs idées, ⇧ + glisser les entoure, ⌥ + glisser tire une flèche. Une image se colle ou se dépose sur une idée. ⇧ pendant le glisser, ou la touche LIBRE, pose l'idée où on veut ; sa branche la suit.
-
-La recherche accepte des critères : `#fait`, `#afaire`, `#voyant`, `#note`, `#lien`, `#image`, `#son`, `#durée`, `#voile`, `#canon`, `#divergence`, `#module`, `#tampon`, ou le nom d'un tampon ou d'un style.
-
-Le jeu de rôle, le patch et l'antenne vivent dans les menus. Affichage → **Touches Jeu, Patch et Antenne** les met aussi en façade.
-
-## Saisie éclair
-
-![Le boîtier de saisie éclair](docs/eclair.jpg)
-
-⌃⌥I, depuis n'importe quelle app, ouvre un petit boîtier : écrire l'idée, Retour, elle est rangée dans la branche **À ranger** de la carte du dessus. Tab choisit une autre destination. Ramure doit être ouverte ; aucune autorisation n'est demandée. Le raccourci se change ou se coupe dans le menu Ramure.
-
-## Conducteur
-
-⌥⌘P (menu Affichage → Conducteur) déroule la carte en grand, idée par idée : à gauche l'ordre de passage et l'heure prévue de chacune, au centre le texte à dire, en haut le temps écoulé, le reste, le retard ou l'avance et l'heure de fin.
+## Les touches à connaître
 
 | Touche | Effet |
 |---|---|
-| Espace | lancer, arrêter le chronomètre |
-| → ↓ / ← ↑ (ou une télécommande) | idée suivante, précédente |
-| Retour | lancer, arrêter le son de l'idée |
-| R, F, Échap | remettre à zéro, plein écran, revenir à la carte |
+| **Tab**, **Retour** | idée dessous, idée à côté |
+| **Espace** | replier, déplier |
+| **⌘L**, **⌘K** | important, fait |
+| **⇧⌘J**, **⌘J** | réunir sous une accolade, tirer une flèche |
+| **⌘T**, **⌘I** | styles, fiche de l'idée |
+| **⌘F**, **⌘0** | chercher, voir toute la carte |
+| **⌃⌥I** | saisie éclair, depuis n'importe où |
 
-⇧⌘D donne une durée à une idée (`3`, `3:20`, `90s`, `1h15`). Sur un parent, elle vaut pour toute la branche ; un son compte pour sa propre durée. Le côté droit de la carte passe avant le gauche. Changer d'idée ou revenir à la carte ne coupe ni le son ni le chronomètre.
+La carte d'accueil de l'app rappelle l'essentiel, et le guide donne [tous les raccourcis](docs/GUIDE.md#tous-les-raccourcis).
 
-Un fichier audio se dépose sur une idée ; ⇧Espace l'écoute, un clic dans l'onde part de cet endroit. Le son n'est pas copié dans la carte : Ramure le retrouve s'il est déplacé, ou s'il est rangé dans le dossier de la carte.
+<details>
+<summary>Voir la carte d'accueil</summary>
 
-## Mener une partie
+![La carte d'accueil](docs/carte.png)
 
-⌘E voile une idée et sa branche : hachurées pour toi, absentes pour les joueurs. ⌥⌘J ouvre la vue des joueurs, à glisser sur le second écran (F ou double-clic pour le plein écran). Elle suit la carte en direct, sans les idées voilées, les notes, les sons ni les durées. ⇧⌘M y montre une idée en grand, avec son image ; encore ⇧⌘M revient à la carte.
+</details>
 
-⌥⌘R (menu Jeu) ouvre l'écran du MJ, sous la carte :
+## Tes fichiers
 
-- **les dés**, du d4 au d%, avec nombre, bonus, avantage et désavantage ; ils ne se montrent aux joueurs que si on le demande ;
-- **pile ou face** (⇧⌘R), qui départage deux idées choisies ou les deux enfants d'une idée ;
-- **le combat** : initiative, tour par tour, points de vie, combattants à terre sautés ;
-- **le rideau** (⇧⌘B), qui vide l'écran des joueurs le temps de préparer la suite ;
-- **le journal** de la séance, à ranger dans la carte.
+- **Ouvre** : Ramure, Freeplane et FreeMind (`.mm`), OPML, Markdown, texte indenté.
+- **Exporte** : PDF, PNG, page web, Markdown, texte, `.mm`, OPML.
 
-⌘R tire au sort parmi les enfants d'une idée, ou suit une table numérotée (`2-5 : rats`, `6-8 : rien`). Un attribut `PV : 7/10` se dessine en jauge ; `*PV : 7/10` aussi, mais les joueurs ne le voient pas.
+Une carte `.ramure` est du JSON lisible. Un import crée toujours une nouvelle carte : l'original n'est jamais modifié.
 
-Une carte qui a des secrets s'exporte et s'imprime en version joueurs ; une case de l'export permet de tout garder. Le fichier `.ramure`, lui, contient toujours tout : ne le donne pas aux joueurs.
+<details>
+<summary>Ce qui est repris de Freeplane, et ce qui ne l'est pas</summary>
 
-## Vérifier avec le canon
+**Repris :** couleurs, formes, lettres, styles nommés et par niveau, accolades de résumé, nuages, icônes, attributs, détails, flèches, liens internes, images locales.
 
-Menu Canon → **Dossier du canon…** : choisir une fois le dossier de ses fiches Markdown (en-tête YAML, un coffre Obsidian convient). Ramure les lit et ne les modifie jamais. Les dossiers dont le nom commence par `.` ou `_` sont ignorés.
+**Pas repris :** positions libres, formules, scripts et extensions, LaTeX, branches chiffrées, clones, rappels, styles conditionnels. À l'import, Ramure dit ce qu'elle a laissé de côté.
 
-⇧⌘K lie une idée à une fiche ; **Reconnaître les noms de la branche** lie d'un coup toutes celles qui portent exactement le nom ou l'alias d'une seule fiche. Chaque idée liée a un voyant, à cliquer pour voir la fiche :
+À l'export `.mm`, l'allure est écrite sur chaque idée. Les durées et les sons, que Freeplane n'a pas, deviennent des attributs que Ramure sait relire.
 
-- **losange plein** : conforme ;
-- **losange creux** : la fiche n'est pas encore canonique (son `statut`) ;
-- **carré rouge ≠** : la fiche a changé depuis la dernière lecture, ou un attribut de l'idée la contredit ;
-- **carré rouge ?** : la fiche n'est plus là.
+</details>
 
-Le contrôle compare les attributs aux champs du même nom, et le texte de la fiche à celui déjà lu. Il ne lit pas le sens d'une note. Une carte `.ramure` garde une copie du texte des fiches liées : à savoir avant de la donner. La version joueurs n'en contient rien.
-
-En ligne de commande : `Ramure --canon dossier carte.ramure`.
-
-## Patcher
-
-Une idée devient un module dès qu'elle a un attribut `Entrées : IN, CUTOFF CV` ou `Sorties : OUT` ; le menu Patch en propose des tout faits. Tirer d'une prise à l'autre branche un câble : rouge audio, bleu CV, jaune gate, vert MIDI, deviné d'après le nom des prises ou choisi en haut de la carte. Une entrée ne reçoit qu'un câble, une sortie en alimente plusieurs.
-
-⌥⌘C (menu Patch) met les câbles en avant et affiche leur nature. **Feuille de patch…** donne la liste à recopier, rangée par signal.
-
-## Fichiers
-
-`.ramure` est du JSON lisible. Ramure ouvre aussi Freeplane / FreeMind (`.mm`), OPML, Markdown et texte indenté, toujours dans une nouvelle carte : l'original n'est jamais réécrit. Export : PDF, PNG, page web, Markdown, texte, `.mm` (images dans un dossier voisin), OPML.
-
-Repris de Freeplane : couleurs, formes, lettres, styles nommés, styles par niveau, accolades de résumé, nuages, icônes, attributs, détails, flèches, liens internes et images locales. À l'export `.mm`, l'allure est écrite sur chaque idée : elle se voit à l'identique, mais le réglage par niveau n'y est plus un réglage. Les durées et les sons, que Freeplane n'a pas, y deviennent deux attributs que Ramure sait relire.
-
-Pas repris : positions libres d'un fichier Freeplane, formules, scripts et extensions, LaTeX, branches chiffrées, clones, rappels, styles conditionnels. À l'import, Ramure dit ce qu'elle a laissé de côté.
+> [!WARNING]
+> Un fichier `.ramure` contient toujours tout : idées voilées, notes, texte des fiches liées. Pour partager une carte sans ses idées voilées, exporte-la, en PDF ou en page web par exemple.
 
 ## Construire
 
 ```bash
+git clone https://github.com/obareau/ramure.git
+cd ramure
 bash build_app.sh --install
 ```
 
-Les Command Line Tools suffisent. Contrôles sans fenêtre : `Ramure --selftest`. Export en ligne de commande : `Ramure --export entrée.mm sortie.pdf [--nuit]`.
+Swift et AppKit, aucune dépendance. Les Command Line Tools suffisent, pas besoin de Xcode.
+
+<details>
+<summary>En ligne de commande</summary>
+
+```bash
+Ramure --selftest                               # contrôles automatiques
+Ramure --export carte.mm carte.pdf --nuit       # convertir sans ouvrir de fenêtre
+Ramure --canon dossier carte.ramure             # lister ce qui diverge des fiches
+```
+
+`Ramure` est dans `Ramure.app/Contents/MacOS/`.
+
+</details>
+
+## Licence
+
+[MIT](LICENSE). Un souci, une envie : les [issues](https://github.com/obareau/ramure/issues) sont ouvertes.

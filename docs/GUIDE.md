@@ -30,7 +30,7 @@ Une idée arrive pendant que tu fais autre chose :
 2. Écris. ⇧Retour va à la ligne.
 3. **Retour** range l'idée et referme. Tu n'as pas quitté ton app.
 
-![Le boîtier de saisie éclair](eclair.jpg)
+![Le boîtier de saisie éclair](eclair.png)
 
 L'idée va dans la branche **À ranger** de la carte du dessus, créée au besoin. Le bas du boîtier dit toujours où elle ira. **Tab** change : sous l'idée choisie, ou dans une autre carte ouverte. Sans carte ouverte, Ramure en crée une, « En vrac », à enregistrer.
 
@@ -47,7 +47,7 @@ Ramure doit être ouverte, même sans fenêtre. Si ⌃⌥I gêne une autre app :
 - **⌘ + clic** choisit plusieurs idées, **⇧ + glisser** les entoure.
 - **Espace** replie une branche, **⌘1** à **⌘3** règlent la profondeur visible.
 - **⌥⌘B** isole une branche ; la même touche revient à toute la carte.
-- **⌘F** cherche. La loupe propose des critères : `#fait`, `#afaire`, `#note`, `#voile`, `#son`…
+- **⌘F** cherche. La loupe propose des critères : `#fait`, `#afaire`, `#voyant`, `#note`, `#lien`, `#image`, `#son`, `#durée`, `#voile`, `#canon`, `#divergence`, `#module`, `#tampon`. Le nom d'un tampon ou d'un style marche aussi.
 
 ## Réunir et conclure
 
@@ -75,7 +75,7 @@ Les idées réunies doivent avoir le même parent et être du même côté. Une 
 - **⌘J** tire une flèche vers une autre idée.
 - Une image ou un fichier audio se dépose directement sur une idée.
 
-![La boîte à styles, réglée sur un niveau](styles.jpg)
+![La boîte à styles, réglée sur un niveau](styles.png)
 
 En mode niveau :
 
@@ -103,7 +103,7 @@ Un attribut s'écrit `Nom : valeur`, un par ligne. S'il a la forme `PV : 7/10`, 
 
 Pour garder les touches de jeu en façade : Affichage → **Touches Jeu, Patch et Antenne**.
 
-![L'écran du MJ pendant un combat](mj.jpg)
+![L'écran du MJ pendant un combat](mj.png)
 
 À gauche les dés, au centre le combat, à droite le journal.
 
@@ -153,6 +153,8 @@ Des renforts ? Choisis-les, puis COMBAT : ils entrent sans déranger le tour en 
 L'ordre du combat n'est pas enregistré : si tu fermes la carte, il est perdu. Les points, eux, sont dans la carte.
 
 ### Ce que voient les joueurs
+
+![La même carte, vue par les joueurs](joueurs.png)
 
 - **⌥⌘J** ouvre leur vue, à mettre sur le second écran (F ou double-clic pour le plein écran). Elle suit la carte en direct, sans idées voilées, notes, sons, durées, ni attributs à étoile.
 - **⇧⌘M** y montre l'idée choisie en grand, avec son image. Si elle est voilée, Ramure demande d'abord.
