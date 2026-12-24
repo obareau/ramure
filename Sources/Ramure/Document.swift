@@ -1095,6 +1095,23 @@ final class MapWindow: NSWindowController, NSWindowDelegate, NSSearchFieldDelega
         window?.makeFirstResponder(canvas)
     }
 
+    // MARK: modèle
+
+    @objc func saveModel() {
+        settle()
+        let map = editor.map, first = Models.clean(map.root.text) ?? ""
+        ask("Enregistrer comme modèle", "Il apparaîtra dans Fichier → Nouvelle carte d'après un modèle… Cette carte-ci n'en dépend pas.", first) { [weak self] s in
+            guard let self, let name = Models.clean(s) else { NSSound.beep(); return }
+            let write = { do { try Models.save(map, as: name) } catch { NSAlert(error: error).runModal() } }
+            guard FileManager.default.fileExists(atPath: Models.url(name).path), let w = self.window else { write(); return }
+            let a = NSAlert()
+            a.messageText = "Remplacer le modèle « \(name) » ?"
+            a.informativeText = "L'ancien sera perdu."
+            a.addButton(withTitle: "Remplacer"); a.addButton(withTitle: "Annuler")
+            DispatchQueue.main.async { a.beginSheetModal(for: w) { if $0 == .alertFirstButtonReturn { write() } } }
+        }
+    }
+
     // MARK: export
 
     @objc func export(_ s: NSMenuItem) {

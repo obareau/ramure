@@ -135,6 +135,7 @@ enum SelfTest {
         bracing(check)
         leveling(check)
         growing(check)
+        modeling(check)
         flashing(check)
         master(check)
         lore(check)
@@ -369,6 +370,50 @@ enum SelfTest {
         check(ok && hits == 1, "saisie éclair : le raccourci répond, et lui seul")
     }
 
+    private static func modeling(_ check: (Bool, String) -> Void) {
+        func ids(_ m: MindMap) -> Set<UUID> { var s = Set<UUID>(); m.root.walk { s.insert($0.id) }; return s }
+        for t in Models.builtIn {
+            let l = Layout(t.map, size: Renderer.size), over = l.nodes.indices.contains { i in l.nodes.indices.contains { j in j > i && l.nodes[i].frame.intersects(l.nodes[j].frame) } }
+            check(!over && ids(t.map).count == t.map.root.count, "modèle « \(t.name) » : rien ne se chevauche")
+        }
+        var m = Models.builtIn[0].map
+        let a = m.root.children[0], b = m.root.children[1]
+        m.images["i"] = Data([1, 2, 3])
+        m.root.mutate(a.id) { $0.done = true; $0.link = "#" + b.id.uuidString; $0.picture = Picture(id: "i", width: 1, height: 1) }
+        m.arrows = [Arrow(from: a.id, to: b.id, label: "x")]
+        m.styles = [NamedStyle(name: "S", look: Look(bold: true))]
+        m.setLevel(1) { $0.italic = true }
+        let n = m.renewed(), a2 = n.root.children[0], b2 = n.root.children[1]
+        check(ids(n).isDisjoint(with: ids(m)) && n.root.count == m.root.count, "modèle : la carte neuve ne partage rien avec lui")
+        check(n.arrows.first?.from == a2.id && n.arrows.first?.to == b2.id && a2.link == "#" + b2.id.uuidString && b2.children.last?.gathers == b2.children.dropLast().map(\.id), "modèle : flèches, liens et accolades suivent")
+        check(!a2.done && n.styles == m.styles && n.levels == m.levels && n.images == m.images && n.twoSided == m.twoSided, "modèle : styles et images gardés, rien n'est déjà fait")
+
+        let old = Models.folder, dir = FileManager.default.temporaryDirectory.appendingPathComponent("ramure-" + UUID().uuidString)
+        Models.folder = dir
+        defer { Models.folder = old; try? FileManager.default.removeItem(at: dir) }
+        check(Models.own.isEmpty, "modèle : aucun au départ")
+        check(Models.clean(" ../a:b/c\n ") == "-a-b-c" && Models.clean(" .. ") == nil && Models.clean("Été n°2") == "Été n°2", "modèle : nom de fichier sans piège")
+        try? Models.save(m, as: "Zèbre"); try? Models.save(m, as: "Âne")
+        try? Data("cassé".utf8).write(to: Models.url("Cassé"))
+        let own = Models.own
+        check(own.map(\.name) == ["Âne", "Zèbre"] && own.first?.map == m, "modèle : rangés, relus, un fichier abîmé ne gêne pas")
+
+        // L'étagère au clavier.
+        _ = NSApplication.shared
+        let r = Shelf.Rack()
+        var got: String?, shut = false
+        r.open = { got = $0.name }; r.close = { shut = true }
+        r.fill([("A", Models.builtIn), ("B", own)], night: true)
+        func press(_ k: UInt16) { r.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: k)!) }
+        press(124); press(124); press(125); press(36)
+        check(got == Models.builtIn[3].name, "étagère : flèches et Retour")
+        press(125); press(125); press(36)
+        check(got == "Zèbre", "étagère : la flèche passe aux modèles à soi")
+        press(53)
+        check(shut, "étagère : Échap referme")
+        r.slots.forEach { $0.on = false }
+    }
+
     private static func growing(_ check: (Bool, String) -> Void) {
         var m = MindMap(root: Idea("centre", [Idea("a", [Idea("a1"), Idea("a2")]), Idea("b", [Idea("b1")]), Idea("secret", [Idea("caché")])]))
         let k = m.root.children, a1 = k[0].children[0].id, b1 = k[1].children[0].id
@@ -377,10 +422,10 @@ enum SelfTest {
         m.root.mutate(k[2].id) { $0.secret = true }
         m.arrows = [Arrow(from: a1, to: b1, label: "va", color: "#D64533")]
         guard let g = Grow(m, night: false) else { check(false, "carte qui pousse : se prépare"); return }
-        let early = g.pose(0), late = g.pose(99), l = Layout(m, size: Renderer.size)
+        let early = g.sprout.pose(0), late = g.sprout.pose(99), l = Layout(m, size: Renderer.size)
         check(l.nodes.allSatisfy { ($0.parent == nil) == (early.fades[$0.id] != 0) }, "carte qui pousse : au début, le centre seul")
         check(late.fades.isEmpty && l.nodes.allSatisfy { late.frames[$0.id] == $0.frame }, "carte qui pousse : à la fin, chaque idée est à sa place")
-        check(stride(from: 0.0, to: 4, by: 0.05).allSatisfy { t in let p = g.pose(t); return l.nodes.allSatisfy { n in n.parent == nil || p.fades[n.id] == 0 || p.fades[n.parent!] != 0 } }, "carte qui pousse : jamais un enfant avant son parent")
+        check(stride(from: 0.0, to: 4, by: 0.05).allSatisfy { t in let p = g.sprout.pose(t); return l.nodes.allSatisfy { n in n.parent == nil || p.fades[n.id] == 0 || p.fades[n.parent!] != 0 } }, "carte qui pousse : jamais un enfant avant son parent")
         while g.step() {}
         let d = g.data
         guard let s = CGImageSourceCreateWithData(d as CFData, nil), CGImageSourceGetStatus(s) == .statusComplete else { check(false, "carte qui pousse : GIF lisible"); return }
@@ -400,7 +445,7 @@ enum SelfTest {
         } else { check(false, "carte qui pousse : dernière image") }
         check(Grow.data(m, night: false) == d, "carte qui pousse : même carte, même fichier")
         let seen = Grow(m.forPlayers, night: true)!
-        check(seen.pose(99).frames.count == l.nodes.count - 2, "carte qui pousse : rien de voilé en version joueurs")
+        check(seen.sprout.pose(99).frames.count == l.nodes.count - 2, "carte qui pousse : rien de voilé en version joueurs")
         check(Grow.data(MindMap(root: Idea("seule")), night: true).flatMap { CGImageSourceCreateWithData($0 as CFData, nil) }.map(CGImageSourceGetCount) == 1, "carte qui pousse : une idée seule donne une image")
     }
 

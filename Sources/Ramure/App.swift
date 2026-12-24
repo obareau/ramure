@@ -78,6 +78,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return .terminateNow
     }
 
+    private lazy var shelf = Shelf { [documents] in _ = try? documents.add($0, changed: false) }
+    @objc func showModels(_ sender: Any?) { shelf.show() }
+
     @objc func showTour(_ sender: Any?) { _ = try? documents.add(MindMap(root: Tour.map), changed: false) }
 
     @objc func openAny(_ sender: Any?) {
@@ -184,7 +187,8 @@ enum MainMenu {
         })
         let open = item("Ouvrir…", #selector(AppDelegate.openAny), "o"), tour = item("Carte de découverte", #selector(AppDelegate.showTour))
         let guide = item("Guide de Ramure", #selector(AppDelegate.showGuide), "?")
-        open.target = d; tour.target = d; guide.target = d
+        let models = item("Nouvelle carte d'après un modèle…", #selector(AppDelegate.showModels), "n", [.command, .shift])
+        open.target = d; tour.target = d; guide.target = d; models.target = d
         let levels = [1, 2, 3, 0].map { n -> NSMenuItem in
             let i = item(n == 0 ? "Tout déplier" : "Afficher \(n) niveau\(n > 1 ? "x" : "")", #selector(W.showLevels(_:)), "\(n)", n == 0 ? [.command, .option] : .command)
             i.tag = n
@@ -199,9 +203,9 @@ enum MainMenu {
                 item("Quitter Ramure", #selector(NSApplication.terminate(_:)), "q"),
             ])),
             sub(menu("Fichier", [
-                item("Nouvelle carte", #selector(NSDocumentController.newDocument(_:)), "n"), open, sub(recent), bar,
+                item("Nouvelle carte", #selector(NSDocumentController.newDocument(_:)), "n"), models, open, sub(recent), bar,
                 item("Fermer", #selector(NSWindow.performClose(_:)), "w"), item("Enregistrer…", #selector(NSDocument.save(_:)), "s"),
-                item("Dupliquer", #selector(NSDocument.duplicate(_:)), "s", [.command, .shift]), item("Renommer…", #selector(NSDocument.rename(_:))),
+                item("Dupliquer", #selector(NSDocument.duplicate(_:)), "s", [.command, .shift]), item("Enregistrer comme modèle…", #selector(W.saveModel)), item("Renommer…", #selector(NSDocument.rename(_:))),
                 item("Déplacer vers…", #selector(NSDocument.move(_:))), item("Revenir à la version enregistrée", #selector(NSDocument.revertToSaved(_:))), bar, sub(exports), item("Imprimer…", #selector(NSDocument.printDocument(_:)), "p"),
             ])),
             sub(menu("Édition", [
@@ -251,7 +255,7 @@ enum Tour {
     static var map: Idea {
         Idea("Ramure,\nune idée en appelle une autre", [
             Idea("Écrire", [
-                Idea("Tab : une idée enfant"), Idea("Retour : une idée sœur"),
+                Idea("Tab : une idée enfant"), Idea("Retour : une idée sœur"), Idea("⇧⌘N part d'un modèle"),
                 Idea("⌃⌥I note une idée depuis n'importe quelle app"), Idea("Taper remplace, F2 modifie", [Idea("Échap abandonne"), Idea("⇧ Retour va à la ligne")]),
             ]),
             Idea("Ranger", [

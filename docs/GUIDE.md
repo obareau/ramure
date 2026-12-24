@@ -22,6 +22,26 @@ Tout ce que fait Ramure, dans l'ordre où on en a besoin. Ce guide s'ouvre aussi
 
 Pour une carte déjà écrite ailleurs, colle un texte indenté sur une idée : chaque ligne devient une branche.
 
+### Partir d'un modèle
+
+**⇧⌘N** (Fichier → **Nouvelle carte d'après un modèle…**) ouvre une étagère de cartes toutes prêtes. Celle que tu survoles pousse sous tes yeux ; un clic l'ouvre. Au clavier : flèches, Retour, Échap.
+
+| Modèle | Ce qu'il y a dedans |
+|---|---|
+| Projet | but, étapes, moyens, risques, une jauge de budget |
+| Réunion | ordre du jour, décisions, présents, à faire |
+| Décision | le pour, le contre, et ce qui arrive dans chaque cas |
+| Histoire | début, milieu, fin, personnages, lieux |
+| Émission | un conducteur déjà minuté, à dérouler avec ⌥⌘P |
+| Partie de jeu | scènes, adversaires, table de rencontre, un secret voilé |
+
+**Faire le tien** : ouvre une carte qui te sert souvent, puis Fichier → **Enregistrer comme modèle…** Il rejoint l'étagère, sous « Les tiens ».
+
+- La nouvelle carte est une copie : changer l'une ne change pas l'autre.
+- Le modèle garde les textes, styles, images et sons. Les idées cochées « fait » redeviennent à faire.
+- Pour changer un modèle, ouvre-le, corrige, et enregistre-le sous le même nom.
+- Clic droit sur un des tiens pour le mettre à la corbeille.
+
 ## Noter à la volée
 
 Une idée arrive pendant que tu fais autre chose :

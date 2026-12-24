@@ -36,6 +36,12 @@ Freeplane sait tout faire, mais il n'est pas beau. Ramure part de l'inverse : l'
 - **Marquer** : important, fait, tampons, jauges, images, sons, notes et liens.
 - **Retrouver** : chercher, filtrer, isoler une branche, replier le reste.
 
+## Partir d'un modèle
+
+![Les modèles poussent sous la souris ; un clic, et la carte est prête à remplir](docs/modeles.gif)
+
+**⇧⌘N** ouvre l'étagère : projet, réunion, décision, histoire, émission, partie de jeu. Passe dessus, la carte pousse ; clique, elle est à toi. Une carte qui te sert souvent devient un modèle à son tour.
+
 ## Attraper une idée au vol
 
 ![On note une idée par-dessus une autre app, elle attend dans la carte](docs/eclair.gif)

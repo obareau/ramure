@@ -1,58 +1,32 @@
 import AppKit
 
-/// La carte qui pousse : chaque idée sort de son parent, l'une après l'autre, dans un GIF animé.
-/// Avance image par image, pour que la fenêtre puisse montrer où ça en est.
-final class Grow {
-    private static let start = 0.7, birth = 0.45, hold = 3.0, fps = 20.0
-    /// Assez de points pour lire, pas assez pour peser ; et jamais un côté démesuré.
-    static let pixels: CGFloat = 1_600_000, side: CGFloat = 4000
+/// Le mouvement d'une carte qui pousse : chaque idée sort de son parent, l'une après l'autre.
+struct Sprout {
+    private static let start = 0.7, birth = 0.45
+    private let r: Renderer, times: [UUID: Double], arrows: [(arrow: Arrow, at: Double)]
+    let end: Double
 
-    private var r: Renderer
-    private let area: CGRect, scale: CGFloat, times: [UUID: Double], arrows: [(arrow: Arrow, at: Double)], end: Double
-    private let rep: NSBitmapImageRep, context: CGContext, gif: GIF
-    private var frame = 0
-    let count: Int
-    var progress: Double { Double(frame) / Double(count) }
-
-    init?(_ map: MindMap, night: Bool) {
-        let r = Renderer.forExport(map, night: night), nodes = r.layout.nodes
+    init(_ r: Renderer, _ all: [Arrow]) {
+        let nodes = r.layout.nodes
         // Une petite carte prend son temps, une grande ne dure pas plus de dix secondes.
         let gap = min(0.28, 8 / Double(max(1, nodes.count)))
         var times: [UUID: Double] = [:]
         for (k, n) in nodes.enumerated() { times[n.id] = k == 0 ? -1 : Self.start + Double(k - 1) * gap }
-        let arrows = map.arrows.compactMap { a -> (Arrow, Double)? in
+        let arrows = all.compactMap { a -> (Arrow, Double)? in
             guard let f = times[r.layout.cover[a.from] ?? a.from], let t = times[r.layout.cover[a.to] ?? a.to] else { return nil }
             return (a, max(f, t) + Self.birth)
         }
         end = max(times.values.max() ?? 0, arrows.map(\.1).max() ?? 0) + Self.birth
-        area = r.area
-        let k = min(2, (Self.pixels / (area.width * area.height)).squareRoot(), Self.side / max(area.width, area.height)), w = max(1, Int(area.width * k)), h = max(1, Int(area.height * k))
-        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: w, pixelsHigh: h, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-                                         colorSpaceName: .deviceRGB, bytesPerRow: w * 4, bitsPerPixel: 32),
-              let c = NSGraphicsContext(bitmapImageRep: rep)?.cgContext else { return nil }
-        self.r = r; self.times = times; self.arrows = arrows; self.rep = rep; context = c; scale = k
-        count = max(1, Int((end * Self.fps).rounded(.up))) + 1
-        gif = GIF(width: w, height: h)
-        // Les couleurs se choisissent sur la carte finie : elle les a toutes.
-        draw(end)
-        gif.learn(rep.bitmapData!)
+        self.r = r; self.times = times; self.arrows = arrows
     }
 
-    /// Dessine l'image suivante. Faux quand tout est fait.
-    func step() -> Bool {
-        guard frame < count else { return false }
-        autoreleasepool { draw(frame == count - 1 ? end : Double(frame) / Self.fps) }
-        gif.add(rep.bitmapData!, seconds: frame == count - 1 ? Self.hold : 1 / Self.fps)
-        frame += 1
-        return frame < count
-    }
-
-    var data: Data { gif.finish() }
-
-    static func data(_ map: MindMap, night: Bool) -> Data? {
-        guard let g = Grow(map, night: night) else { return nil }
-        while g.step() {}
-        return g.data
+    /// La carte telle qu'elle est à l'instant `t`.
+    func at(_ t: Double) -> Renderer {
+        var r = r
+        (r.frames, r.fades) = pose(t)
+        r.arrows = arrows.filter { $0.at < t }.map(\.arrow)
+        r.arrowFades = Dictionary(arrows.map { ($0.arrow.id, CGFloat(min(1, (t - $0.at) / Self.birth))) }) { a, _ in a }
+        return r
     }
 
     /// L'état de chaque idée à l'instant `t` : où elle est, et si on la voit.
@@ -73,14 +47,60 @@ final class Grow {
         }
         return (frames, fades)
     }
+}
+
+/// La carte qui pousse, dans un GIF animé.
+/// Avance image par image, pour que la fenêtre puisse montrer où ça en est.
+final class Grow {
+    private static let hold = 3.0, fps = 20.0
+    /// Assez de points pour lire, pas assez pour peser ; et jamais un côté démesuré.
+    static let pixels: CGFloat = 1_600_000, side: CGFloat = 4000
+
+    let sprout: Sprout
+    private let area: CGRect, scale: CGFloat
+    private var end: Double { sprout.end }
+    private let rep: NSBitmapImageRep, context: CGContext, gif: GIF
+    private var frame = 0
+    let count: Int
+    var progress: Double { Double(frame) / Double(count) }
+
+    init?(_ map: MindMap, night: Bool) {
+        let r = Renderer.forExport(map, night: night)
+        sprout = Sprout(r, map.arrows)
+        area = r.area
+        let k = min(2, (Self.pixels / (area.width * area.height)).squareRoot(), Self.side / max(area.width, area.height)), w = max(1, Int(area.width * k)), h = max(1, Int(area.height * k))
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: w, pixelsHigh: h, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                         colorSpaceName: .deviceRGB, bytesPerRow: w * 4, bitsPerPixel: 32),
+              let c = NSGraphicsContext(bitmapImageRep: rep)?.cgContext else { return nil }
+        self.rep = rep; context = c; scale = k
+        count = max(1, Int((sprout.end * Self.fps).rounded(.up))) + 1
+        gif = GIF(width: w, height: h)
+        // Les couleurs se choisissent sur la carte finie : elle les a toutes.
+        draw(sprout.end)
+        gif.learn(rep.bitmapData!)
+    }
+
+    /// Dessine l'image suivante. Faux quand tout est fait.
+    func step() -> Bool {
+        guard frame < count else { return false }
+        autoreleasepool { draw(frame == count - 1 ? end : Double(frame) / Self.fps) }
+        gif.add(rep.bitmapData!, seconds: frame == count - 1 ? Self.hold : 1 / Self.fps)
+        frame += 1
+        return frame < count
+    }
+
+    var data: Data { gif.finish() }
+
+    static func data(_ map: MindMap, night: Bool) -> Data? {
+        guard let g = Grow(map, night: night) else { return nil }
+        while g.step() {}
+        return g.data
+    }
 
     private func draw(_ t: Double) {
-        (r.frames, r.fades) = pose(t)
-        r.arrows = arrows.filter { $0.at < t }.map(\.arrow)
-        r.arrowFades = Dictionary(arrows.map { ($0.arrow.id, CGFloat(min(1, (t - $0.at) / Self.birth))) }) { a, _ in a }
         context.saveGState()
         context.scaleBy(x: scale, y: scale)
-        r.page(context, area)
+        sprout.at(t).page(context, area)
         context.restoreGState()
         context.flush()
     }
@@ -228,7 +248,7 @@ final class GIF {
 
 /// Pendant la fabrication : un câble pousse jusqu'à sa prise.
 final class GrowSheet: NSPanel {
-    private final class Sprout: NSView {
+    private final class Shoot: NSView {
         var part = 0.0 { didSet { needsDisplay = true } }
         override var isFlipped: Bool { true }
         override func draw(_ r: NSRect) {
@@ -241,7 +261,7 @@ final class GrowSheet: NSPanel {
             Theme.accent.setFill(); NSRect(x: 4, y: y - 7, width: 12, height: 14).fill(); NSRect(x: x - 4, y: y - 5, width: 10, height: 10).fill()
         }
     }
-    private let sprout = Sprout(frame: NSRect(x: 20, y: 52, width: 320, height: 34))
+    private let shoot = Shoot(frame: NSRect(x: 20, y: 52, width: 320, height: 34))
     private(set) var stopped = false
 
     init() {
@@ -253,7 +273,7 @@ final class GrowSheet: NSPanel {
         let b = NSButton(title: "Annuler", target: self, action: #selector(stop))
         b.keyEquivalent = "\u{1b}"
         b.frame = NSRect(x: 250, y: 12, width: 92, height: 30)
-        [t, sprout, b].forEach { contentView!.addSubview($0) }
+        [t, shoot, b].forEach { contentView!.addSubview($0) }
     }
     @objc private func stop() { stopped = true }
 
@@ -265,7 +285,7 @@ final class GrowSheet: NSPanel {
             let t = CACurrentMediaTime()
             var more = !s.stopped
             while more, CACurrentMediaTime() - t < 0.05 { more = g.step() }
-            s.sprout.part = g.progress
+            s.shoot.part = g.progress
             if more, !s.stopped { DispatchQueue.main.asyncAfter(deadline: .now() + 0.002) { turn() }; return }
             w.endSheet(s)
             done(s.stopped ? nil : g.data)
