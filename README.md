@@ -56,7 +56,7 @@ Couleurs, formes et lettres se règlent pour une idée, ou pour **tout un niveau
 
 ## Raconter sa carte
 
-![La vue glisse d'une idée à l'autre, le reste s'assombrit, puis la carte entière apparaît](docs/recit.gif)
+![⇧⌘P passe en plein écran, la vue glisse d'une idée à l'autre, puis Échap revient à la carte](docs/recit.gif)
 
 **⇧⌘P**, et ta carte devient une présentation, sans diapos à fabriquer. Chaque appui sur **→** glisse vers l'idée suivante, en grand et en plein écran. À la fin, la vue recule et montre tout.
 
@@ -81,6 +81,12 @@ Voile une branche : elle disparaît chez les joueurs. Écris `*PV` au lieu de `P
 
 ![L'écran du MJ : dés, combat, journal](docs/mj.png)
 
+### Passer à l'antenne
+
+![Le conducteur : l'ordre de passage, le texte à dire, le temps qui reste et le retard](docs/antenne.gif)
+
+Donne une durée aux idées, dépose tes sons, puis **⌥⌘P**. La carte devient un conducteur : l'ordre de passage à gauche, ton texte en grand, et en haut le temps qui reste, l'avance ou le retard. **F** le met en plein écran. → [Guide](docs/GUIDE.md#passer-à-lantenne)
+
 ### Noter un patch de synthé
 
 ![Des modules reliés par des câbles de couleur](docs/patch.png)
@@ -89,7 +95,6 @@ Une idée devient un module avec ses prises ; on tire les câbles audio, CV, gat
 
 ### Et encore
 
-- **Passer à l'antenne** : dérouler la carte en grand, au chronomètre, avec les sons. → [Guide](docs/GUIDE.md#passer-à-lantenne)
 - **Vérifier avec le canon** : lier les idées à des fiches Markdown, un coffre Obsidian par exemple, et voir ce qui ne concorde plus. → [Guide](docs/GUIDE.md#vérifier-avec-le-canon)
 
 ## Installer
