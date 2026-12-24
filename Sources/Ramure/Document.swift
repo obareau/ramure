@@ -759,6 +759,22 @@ final class MapWindow: NSWindowController, NSWindowDelegate, NSSearchFieldDelega
         }
     }
 
+    /// La carte racontée en plein écran ; si une branche est isolée, elle seule.
+    @objc func tellStory() {
+        guard teller == nil, let screen = window?.screen ?? NSScreen.main else { return }
+        settle()
+        // Une branche voilée ne se raconte pas : on prend alors toute la carte.
+        let map = canvas.focus.map { editor.map.isVeiled($0) } == true ? editor.map : canvas.shownMap()
+        let t = Teller(Story(map, night: canvas.night), on: screen)
+        t.closed = { [weak self] in
+            self?.teller = nil
+            guard let self, NSApp.isActive else { return }
+            if NSApp.keyWindow == nil { self.window?.makeKeyAndOrderFront(nil) }
+        }
+        teller = t
+        t.open()
+    }
+
     @objc func toggleConductor() {
         guard let board = window?.contentView else { return }
         if let c = conductor, c.superview != nil {
@@ -935,6 +951,8 @@ final class MapWindow: NSWindowController, NSWindowDelegate, NSSearchFieldDelega
         editor.perform("Niveaux visibles") { $0.unfold(levels: s.tag == 0 ? 10000 : s.tag) }
         canvas.fit()
     }
+
+    private var teller: Teller?
 
     func validateMenuItem(_ m: NSMenuItem) -> Bool {
         let i = editor.current, root = i.id == editor.map.root.id

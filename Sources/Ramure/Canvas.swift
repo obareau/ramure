@@ -116,7 +116,7 @@ final class Canvas: NSView, NSTextViewDelegate {
     private var twoSided: Bool { focus == nil && editor.map.twoSided }
 
     /// La part de la carte à montrer : tout, une branche isolée, ou ce que garde le filtre.
-    private func shownMap() -> MindMap {
+    func shownMap() -> MindMap {
         var m = editor.map
         if let f = focus, let sub = m.root.find(f) { m.root = sub; m.root.folded = false; m.twoSided = false }
         if let keep = filter { m.root = m.root.filtered(keep) ?? { var r = m.root; r.children = []; return r }() }

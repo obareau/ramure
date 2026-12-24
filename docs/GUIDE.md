@@ -7,6 +7,7 @@ Tout ce que fait Ramure, dans l'ordre où on en a besoin. Ce guide s'ouvre aussi
 - [Se déplacer et ranger](#se-déplacer-et-ranger)
 - [Réunir et conclure](#réunir-et-conclure)
 - [Habiller une idée](#habiller-une-idée)
+- [Raconter sa carte](#raconter-sa-carte)
 - [Mener une partie](#mener-une-partie)
 - [Passer à l'antenne](#passer-à-lantenne)
 - [Vérifier avec le canon](#vérifier-avec-le-canon)
@@ -106,6 +107,27 @@ En mode niveau :
 Le plus précis l'emporte : l'habit de l'idée, puis son style nommé, puis celui du niveau. Une idée qui change de niveau change donc d'habit, sauf ce qu'on lui a donné en propre. « Détails » vaut pour tout ce qui est plus profond.
 
 Un attribut s'écrit `Nom : valeur`, un par ligne. S'il a la forme `PV : 7/10`, il devient une jauge : un clic à droite monte d'un cran, à gauche descend.
+
+## Raconter sa carte
+
+**⇧⌘P** (Affichage → **Raconter la carte**) passe en plein écran. La vue va d'une idée à l'autre, dans l'ordre de la carte ; le reste s'assombrit. À la fin, elle recule et montre la carte entière.
+
+| Touche | Effet |
+|---|---|
+| →, Espace, Retour, clic | idée suivante |
+| ←, clic droit | idée précédente |
+| ↓, ↑ | branche suivante, branche précédente |
+| Début, Fin | le centre, la carte entière |
+| Échap | revenir à la carte, là où tu l'avais laissée |
+
+Une télécommande de présentation qui envoie Page suivante et Page précédente convient aussi. Le filet orange, en bas, dit où tu en es.
+
+- **Une branche repliée** ne raconte que son titre : replie ce que tu veux passer vite.
+- **Une branche isolée** (⌥⌘B) se raconte seule.
+- **Les idées voilées** n'apparaissent pas. Les notes, les sons et les durées non plus.
+- **Le papier**, noir ou ivoire, est celui de la carte.
+
+Pour parler au chronomètre avec ton texte sous les yeux, prends plutôt le [conducteur](#passer-à-lantenne).
 
 ## Mener une partie
 
@@ -260,6 +282,7 @@ Fichier → Exporter → **Carte qui pousse, GIF animé…** : la carte se const
 | ⇧⌘J | réunir les idées choisies sous une accolade |
 | ⇧ pendant le glisser, ⌥⌘L | poser une idée où on veut |
 | ⌘[, ⌘], ⌘0 | idée précédente, suivante, tout voir |
+| ⇧⌘P | raconter la carte |
 | ⌥⌘R | écran du MJ |
 | ⌘R, ⇧⌘R | tirer au sort ou lancer, pile ou face |
 | ⇧⌘T | tour suivant |

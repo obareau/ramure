@@ -136,6 +136,7 @@ enum SelfTest {
         leveling(check)
         growing(check)
         modeling(check)
+        telling(check)
         flashing(check)
         master(check)
         lore(check)
@@ -368,6 +369,49 @@ enum SelfTest {
         press(HotKey.signature); press(0x41414141)
         h.set(nil)
         check(ok && hits == 1, "saisie éclair : le raccourci répond, et lui seul")
+    }
+
+    private static func telling(_ check: (Bool, String) -> Void) {
+        var m = MindMap(root: Idea("C", [Idea("A", [Idea("a1"), Idea("a2")]), Idea("B", [Idea("b1")]), Idea("S", [Idea("s1")]), Idea("F", [Idea("f1")]), Idea("Z")]))
+        m.twoSided = false
+        let k = m.root.children
+        m.root.mutate(k[2].id) { $0.secret = true }
+        m.root.mutate(k[3].id) { $0.folded = true }
+        m.arrows = [Arrow(from: k[0].id, to: k[1].id, label: ""), Arrow(from: k[0].id, to: k[3].children[0].id, label: "")]
+        let s = Story(m, night: true)
+        check(s.stops.indices.map(s.text) == ["C", "A", "a1", "a2", "B", "b1", "F", "Z", "La carte entière"], "récit : dans l'ordre de lecture, sans le voilé ni le replié")
+        check(s.nextBranch(0) == 1 && s.nextBranch(2) == 4 && s.nextBranch(7) == 8 && s.nextBranch(8) == 8, "récit : branche suivante")
+        check(s.previousBranch(3) == 1 && s.previousBranch(4) == 1 && s.previousBranch(1) == 0 && s.previousBranch(8) == 7 && s.previousBranch(0) == 0, "récit : branche précédente")
+        let size = CGSize(width: 1440, height: 900), a = s.view(2, in: size), b = s.view(8, in: size), l = Layout(s.map, size: Renderer.size)
+        check(l[k[0].children[0].id].map { a.eye == CGPoint(x: $0.frame.midX, y: $0.frame.midY) } == true && a.scale > 2, "récit : l'idée au milieu, en grand")
+        let seen = CGRect(x: b.eye.x - size.width / 2 / b.scale, y: b.eye.y - size.height / 2 / b.scale, width: size.width / b.scale, height: size.height / b.scale)
+        check(seen.contains(l.bounds), "récit : à la fin, toute la carte")
+        check(Story.between(a, b, 0, in: size) == a && Story.between(a, b, 1, in: size) == b, "récit : le trajet part et arrive juste")
+        let light = s.light(2)
+        check(light[k[0].children[0].id] == nil && light[k[0].id] == 0.5 && light[k[1].id]! < 0.2 && s.light(8).isEmpty, "récit : la lumière suit l'idée")
+        var big = MindMap(root: Idea("C", [Idea(String(repeating: "Une très longue idée. ", count: 60))]))
+        big.twoSided = false
+        let wide = Story(big, night: false), v = wide.view(1, in: size), f = Layout(wide.map, size: Renderer.size).nodes[1].frame
+        check(f.width * v.scale <= size.width && f.height * v.scale <= size.height, "récit : une idée très longue tient à l'écran")
+        let one = Story(MindMap(root: Idea("Seule")), night: true)
+        check(one.stops.count == 1 && one.last == 0, "récit : une idée seule")
+
+        _ = NSApplication.shared
+        let w = StoryView(s)
+        w.frame = CGRect(origin: .zero, size: size)
+        var left = false
+        w.leave = { left = true }
+        func press(_ k: UInt16) { w.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: k)!) }
+        press(123); let still = w.at
+        press(124); w.step(0.3)
+        let mid = w.now
+        press(125)
+        check(still == 0 && w.at == 4 && abs(w.now.eye.x - mid.eye.x) < 0.01 && abs(w.now.scale - mid.scale) < 0.01, "récit : un appui en route ne fait pas sauter la vue")
+        press(119); press(124); w.step(5)
+        check(w.at == s.last && w.now == b, "récit : la fin est la fin")
+        press(115); press(53)
+        check(w.at == 0 && left, "récit : retour au début, Échap quitte")
+        for _ in 0..<2 { if let r = w.bitmapImageRepForCachingDisplay(in: w.bounds) { w.cacheDisplay(in: w.bounds, to: r) } }
     }
 
     private static func modeling(_ check: (Bool, String) -> Void) {

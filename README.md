@@ -54,6 +54,12 @@ Freeplane sait tout faire, mais il n'est pas beau. Ramure part de l'inverse : l'
 
 Couleurs, formes et lettres se règlent pour une idée, ou pour **tout un niveau** d'un coup. Les idées à venir suivent.
 
+## Raconter sa carte
+
+![La vue glisse d'une idée à l'autre, le reste s'assombrit, puis la carte entière apparaît](docs/recit.gif)
+
+**⇧⌘P**, et ta carte devient une présentation, sans diapos à fabriquer. Chaque appui sur **→** glisse vers l'idée suivante, en grand et en plein écran. À la fin, la vue recule et montre tout.
+
 ## Montrer sa carte
 
 <picture>

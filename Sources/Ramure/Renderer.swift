@@ -194,6 +194,8 @@ struct Renderer {
     var clip: CGRect?
     /// Mode patch : l'arbre s'efface derrière les câbles.
     var patching = false
+    /// Pendant un récit : ni poignée ni pastille.
+    var telling = false
 
     init(layout: Layout) {
         self.layout = layout
@@ -513,7 +515,7 @@ struct Renderer {
             if let img = Pictures.image(p.id, images) {
                 img.draw(in: r, from: .zero, operation: .sourceOver, fraction: i.done ? 0.5 : 1, respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high.rawValue])
             } else { fill(CGPath(rect: r, transform: nil), ink.withAlphaComponent(0.15)) }
-            if n.id == selected {
+            if n.id == selected, !telling {
                 let g = Self.gripRect(n, f)
                 fill(CGPath(roundedRect: g, cornerWidth: 3, cornerHeight: 3, transform: nil), Theme.accent)
                 c.setStrokeColor(NSColor.white.cgColor); c.setLineWidth(1.4)
@@ -624,7 +626,7 @@ struct Renderer {
             c.setLineWidth(max(2, 1.5 / scale)); c.setStrokeColor(Theme.accent.cgColor); c.strokePath()
         }
         // Pastille.
-        let hot = n.id == selected || n.id == hovered
+        let hot = !telling && (n.id == selected || n.id == hovered)
         guard n.hidden > 0 || (hot && n.depth > 0 && editing == nil) else { return }
         let k = Self.knobRect(n, f)
         let kp = CGPath(roundedRect: k, cornerWidth: 9, cornerHeight: 9, transform: nil)

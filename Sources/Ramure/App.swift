@@ -240,7 +240,7 @@ enum MainMenu {
                 item("Ranger le journal dans la carte", #selector(W.keepJournal)),
             ])),
             sub(menu("Affichage", [
-                item("Conducteur", #selector(W.toggleConductor), "p", [.command, .option]), bar,
+                item("Raconter la carte", #selector(W.tellStory), "p", [.command, .shift]), item("Conducteur", #selector(W.toggleConductor), "p", [.command, .option]), bar,
                 item("Voir toute la carte", #selector(W.fitMap), "0"), item("Agrandir", #selector(W.zoomIn), "+"), item("Réduire", #selector(W.zoomOut), "-"), bar,
                 item("Idée précédente", #selector(W.goBack), "["), item("Idée suivante", #selector(W.goForward), "]"), bar,
             ] + levels + [bar, item("Pose libre", #selector(W.toggleLoose), "l", [.command, .option]), item("Tout remettre en place", #selector(W.putAllBack)), item("Branches des deux côtés", #selector(W.toggleSides)), bar, item("Touches Jeu, Patch et Antenne", #selector(W.toggleExtras)), item("Papier de nuit", #selector(W.toggleNight), "n", [.command, .option]), bar,
@@ -279,7 +279,7 @@ enum Tour {
                 Idea("⌥⌘C passe en mode patch : tire un câble d'une prise à l'autre"), Idea("⇧⌘K lie une idée à une fiche ; un carré rouge dit qu'elle diverge"),
             ]),
             Idea("Se déplacer", [
-                Idea("Deux doigts pour glisser, pincer pour zoomer"), Idea("⌘0 cadre toute la carte"), Idea("⌘F cherche, Retour passe au suivant"),
+                Idea("Deux doigts pour glisser, pincer pour zoomer"), Idea("⌘0 cadre toute la carte"), Idea("⌘F cherche, Retour passe au suivant"), Idea("⇧⌘P raconte la carte en plein écran"),
             ]),
             Idea("Échanger", [
                 Idea("Ouvre Freeplane, OPML, Markdown"), Idea("Exporte en PDF et PNG"), Idea("Colle un texte indenté : il devient une branche"),
