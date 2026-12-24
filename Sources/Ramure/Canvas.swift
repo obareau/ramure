@@ -9,7 +9,7 @@ final class Field: NSTextView {
     }
 }
 
-final class Canvas: NSView, NSTextViewDelegate {
+final class Canvas: NSView, NSMenuItemValidation, NSTextViewDelegate {
     let editor: Editor
     /// Vue des joueurs : rien n'est choisi ni survolé, et la carte peut remplir un grand écran.
     var display = false
@@ -836,7 +836,8 @@ final class Canvas: NSView, NSTextViewDelegate {
         }
     }
 
-    func textDidChange(_ n: Notification) {
+    func textDidChange(_ n: Notification) { typed() }
+    private func typed() {
         guard let f = field, let id = editingID, !f.hasMarkedText() else { return }
         let s = f.string
         editor.type { $0.root.mutate(id) { $0.text = s } }
@@ -844,6 +845,37 @@ final class Canvas: NSView, NSTextViewDelegate {
     }
     func undoManager(for view: NSTextView) -> UndoManager? { fieldUndo }
     func textDidEndEditing(_ n: Notification) { commit() }
+
+    // AppKit n'annonce pas le texte qu'il annule : `typed` le reporte dans la carte.
+    // Les frappes d'abord ; quand il n'y en a plus, la carte. Une idée neuve encore vide s'en va simplement.
+    @objc func undo(_ sender: Any?) {
+        if field != nil {
+            if fieldUndo.canUndo { fieldUndo.undo(); typed(); return }
+            if isNew, field?.string.isEmpty == true { cancel(); return }
+            commit()
+        }
+        editor.undo?.undo()
+    }
+    @objc func redo(_ sender: Any?) {
+        if field != nil {
+            if fieldUndo.canRedo { fieldUndo.redo(); typed(); return }
+            commit()
+        }
+        editor.undo?.redo()
+    }
+    func validateMenuItem(_ m: NSMenuItem) -> Bool {
+        switch m.action {
+        case #selector(undo(_:)):
+            let typed = field != nil && (fieldUndo.canUndo || isNew)
+            m.title = typed ? "Annuler la frappe" : editor.undo?.undoMenuItemTitle ?? "Annuler"
+            return typed || editor.undo?.canUndo == true
+        case #selector(redo(_:)):
+            let typed = field != nil && fieldUndo.canRedo
+            m.title = typed ? "Rétablir la frappe" : editor.undo?.redoMenuItemTitle ?? "Rétablir"
+            return typed || editor.undo?.canRedo == true
+        default: return true
+        }
+    }
 
     /// Range la saisie. Une idée neuve laissée vide disparaît sans laisser de trace.
     func commit() { close(keep: true) }

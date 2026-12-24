@@ -141,6 +141,7 @@ enum SelfTest {
         master(check)
         lore(check)
         patch(check)
+        undo(check)
 
         onAir(check)
 
@@ -789,6 +790,49 @@ enum SelfTest {
         check(back == m && mm?.canon?.path == c.path && mm?.canon?.mark == c.mark && mm?.attributes == i.attributes, "canon : gardé dans .ramure et .mm")
         m = m.forPlayers
         check(m.root.children[0].canon == nil, "canon : rien n'en passe chez les joueurs")
+    }
+
+    /// ⌘Z répond toujours, même curseur dans un texte.
+    private static func undo(_ check: (Bool, String) -> Void) {
+        _ = NSApplication.shared
+        let e = Editor(), u = UndoManager(), v = Canvas(editor: e), p = NotePanel(editor: e), box = NSView(frame: NSRect(x: 0, y: 0, width: 1300, height: 700))
+        e.undo = u
+        e.changed = { v.reload(); p.refresh() }; e.selected = { v.selectionChanged(); p.refresh() }; e.finishTyping = { v.commit(); p.commit() }
+        let w = NSWindow(contentRect: box.frame, styleMask: [.titled], backing: .buffered, defer: true)
+        w.isReleasedWhenClosed = false
+        w.contentView = box
+        v.frame = NSRect(x: 0, y: 0, width: 1000, height: 700); p.frame = NSRect(x: 1000, y: 0, width: 300, height: 700)
+        box.addSubview(v); box.addSubview(p)
+        e.load(MindMap(root: Idea("centre")))
+        w.makeFirstResponder(v)
+        // Comme le menu : l'action part du texte qui a le clavier et remonte.
+        // Un tour de boucle entre deux gestes : c'est lui qui sépare les étapes annulables.
+        func turn() { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02)) }
+        func send(_ s: String) { turn(); _ = w.firstResponder?.tryToPerform(Selector((s)), with: nil); turn() }
+        func type(_ s: String) { (w.firstResponder as? NSTextView)?.insertText(s, replacementRange: NSRange(location: NSNotFound, length: 0)); turn() }
+        var kids: [String] { e.map.root.children.map(\.text) }
+        v.addChild(); type("un"); v.commit(); turn()
+        v.addSibling(after: true); type("deux"); v.commit(); turn()
+        v.addSibling(after: true)
+        check(w.firstResponder is Field && kids == ["un", "deux", ""], "annuler : une idée neuve attend son texte")
+        send("undo:")
+        check(kids == ["un", "deux"] && w.firstResponder === v, "annuler : l'idée neuve encore vide s'en va")
+        v.edit(); send("undo:")
+        check(kids == ["un"] && w.firstResponder === v, "annuler : texte ouvert sans frappe, la dernière action s'annule")
+        send("redo:")
+        check(kids == ["un", "deux"], "annuler : rétablie")
+        e.select(e.map.root.children[1].id)
+        v.edit(); type("!"); send("undo:")
+        check(kids == ["un", "deux"] && w.firstResponder is Field, "annuler : les frappes d'abord, le texte reste ouvert")
+        send("undo:")
+        check(kids == ["un"], "annuler : puis la carte")
+        e.select(e.map.root.children[0].id)
+        p.focus(); type("bonjour"); send("undo:")
+        check(e.map.root.children[0].note.isEmpty && kids == ["un"], "annuler : dans la note, les frappes d'abord")
+        send("undo:")
+        check(kids.isEmpty && !u.canUndo, "annuler : dans la note, puis la carte")
+        send("redo:")
+        check(kids == ["un"], "annuler : rétabli depuis la note")
     }
 
     private static func patch(_ check: (Bool, String) -> Void) {

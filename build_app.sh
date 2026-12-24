@@ -4,7 +4,7 @@
 #   bash build_app.sh --install  → copie aussi dans ~/Applications
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-BUILD="$HERE/build"; APP="$BUILD/Ramure.app"; VERSION="1.12.0"
+BUILD="$HERE/build"; APP="$BUILD/Ramure.app"; VERSION="1.12.1"
 mkdir -p "$BUILD"
 
 echo "▸ compilation (arm64 + x86_64)"
@@ -20,6 +20,8 @@ ARMBIN="$(swift build "${ARM[@]}" --show-bin-path)/Ramure"
 X86BIN="$(swift build "${X86[@]}" --show-bin-path)/Ramure"
 rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 lipo -create "$ARMBIN" "$X86BIN" -output "$APP/Contents/MacOS/Ramure"
+# Les symboles de débogage portent les chemins du Mac qui compile.
+strip -S "$APP/Contents/MacOS/Ramure"
 
 echo "▸ icône"
 ICONSET="$BUILD/AppIcon.iconset"; rm -rf "$ICONSET"; mkdir -p "$ICONSET"

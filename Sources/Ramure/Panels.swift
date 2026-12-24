@@ -139,7 +139,7 @@ final class Header: NSView {
 }
 
 /// Fiche de l'idée choisie : note, détail affiché sous le texte, attributs, lien.
-final class NotePanel: NSView, NSTextViewDelegate, NSTextFieldDelegate {
+final class NotePanel: NSView, NSTextViewDelegate, NSTextFieldDelegate, NSMenuItemValidation {
     private final class Sheet: NSTextView {
         override func drawBackground(in r: NSRect) {
             super.drawBackground(in: r)
@@ -158,7 +158,7 @@ final class NotePanel: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     private let title = NSTextField(wrappingLabelWithString: "")
     private let link = NSTextField(), time = NSTextField()
     private var pages: [Page] = []
-    private let undo = UndoManager()
+    private let strokes = UndoManager()
     private var target: UUID?, typing: Int?
 
     init(editor: Editor) {
@@ -267,19 +267,51 @@ final class NotePanel: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         if link.currentEditor() == nil || target != i.id { link.stringValue = i.link }
         if time.currentEditor() == nil || target != i.id { time.stringValue = i.seconds.map(Clock.text) ?? "" }
         time.placeholderString = i.sound.map { Clock.text($0.seconds) } ?? "0:00"
-        if target != i.id { undo.removeAllActions(); target = i.id }
+        if target != i.id { strokes.removeAllActions(); target = i.id }
     }
 
     func focus() { window?.makeFirstResponder(pages[0].text) }
 
     func textDidChange(_ n: Notification) {
-        guard let target, let k = pages.firstIndex(where: { $0.text === n.object as? NSTextView }) else { return }
+        if let k = pages.firstIndex(where: { $0.text === n.object as? NSTextView }) { typed(k) }
+    }
+    private func typed(_ k: Int) {
+        guard let target else { return }
         let p = pages[k], s = p.text.string
         typing = k
         editor.type { $0.root.mutate(target) { p.set(&$0, s) } }
     }
     func textDidEndEditing(_ n: Notification) { commit() }
-    func undoManager(for view: NSTextView) -> UndoManager? { undo }
+    func undoManager(for view: NSTextView) -> UndoManager? { strokes }
+
+    // Les frappes de la note d'abord ; quand il n'y en a plus, la carte.
+    private var typed: UndoManager? { pages.contains { $0.text === window?.firstResponder } ? strokes : nil }
+    /// Reporte dans la carte le texte annulé ou rétabli, qu'AppKit n'annonce pas ; il peut toucher une autre feuille.
+    private func follow() {
+        guard let target else { return }
+        for (k, p) in pages.enumerated() where editor.map.root.find(target).map(p.get) != p.text.string { typed(k) }
+    }
+    @objc func undo(_ sender: Any?) {
+        if let t = typed { if t.canUndo { t.undo(); follow(); return }; commit(); t.removeAllActions() }
+        editor.undo?.undo()
+    }
+    @objc func redo(_ sender: Any?) {
+        if let t = typed { if t.canRedo { t.redo(); follow(); return }; commit(); t.removeAllActions() }
+        editor.undo?.redo()
+    }
+    func validateMenuItem(_ m: NSMenuItem) -> Bool {
+        switch m.action {
+        case #selector(undo(_:)):
+            let t = typed?.canUndo == true
+            m.title = t ? "Annuler la frappe" : editor.undo?.undoMenuItemTitle ?? "Annuler"
+            return t || editor.undo?.canUndo == true
+        case #selector(redo(_:)):
+            let t = typed?.canRedo == true
+            m.title = t ? "Rétablir la frappe" : editor.undo?.redoMenuItemTitle ?? "Rétablir"
+            return t || editor.undo?.canRedo == true
+        default: return true
+        }
+    }
     func textView(_ v: NSTextView, doCommandBy s: Selector) -> Bool {
         guard s == #selector(cancelOperation(_:)) else { return false }
         window?.makeFirstResponder((window?.windowController as? MapWindow)?.canvas)
