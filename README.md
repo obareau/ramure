@@ -13,6 +13,8 @@ Tes cartes sont des fichiers à toi, et elle ouvre ceux de Freeplane.
 
 macOS 12.3 ou plus récent · Apple Silicon et Intel · licence MIT
 
+Sous Ubuntu : [**télécharger la version Ubuntu**](https://github.com/obareau/ramure/releases/tag/v1.12.1-ubuntu) · [son code](https://github.com/obareau/ramure/tree/ubuntu)
+
 </div>
 
 ![Une carte se construit au clavier : idées, accolade, flèche, style, papier noir](docs/demo.gif)
