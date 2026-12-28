@@ -1,0 +1,8 @@
+#!/usr/bin/python3 -I
+# Installé par le paquet ramure.
+import sys
+
+sys.path.insert(0, "/usr/share/ramure")
+from ramure.__main__ import main  # noqa: E402
+
+sys.exit(main())

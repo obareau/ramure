@@ -1,0 +1,26 @@
+[Desktop Entry]
+Type=Application
+Name=Ramure
+GenericName=Cartes mentales
+GenericName[en]=Mind maps
+Comment=Des cartes mentales qui donnent envie d'écrire
+Comment[en]=Mind maps that make you want to write
+Exec=ramure %F
+Icon=io.github.obareau.ramure
+Terminal=false
+Categories=Office;
+Keywords=carte;mentale;idée;mind;map;freeplane;plan;
+MimeType=application/x-ramure;
+StartupNotify=true
+StartupWMClass=io.github.obareau.ramure
+Actions=nouvelle;eclair;
+
+[Desktop Action nouvelle]
+Name=Nouvelle carte
+Name[en]=New map
+Exec=ramure --neuve
+
+[Desktop Action eclair]
+Name=Saisie éclair
+Name[en]=Quick note
+Exec=ramure --eclair

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-ramure">
+    <comment>Mind map (Ramure)</comment>
+    <comment xml:lang="fr">Carte Ramure</comment>
+    <sub-class-of type="application/json"/>
+    <icon name="io.github.obareau.ramure"/>
+    <glob pattern="*.ramure"/>
+  </mime-type>
+</mime-info>
