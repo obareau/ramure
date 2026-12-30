@@ -11,6 +11,7 @@ from PyQt6.QtCore import QObject, QRectF as R, QTimer, QUrl, Qt, pyqtSignal
 
 from .model import Sound
 from .prefs import prefs
+from .system import QUIET, tool
 from .theme import ACCENT, DARK, alpha, disc, inset, poly
 
 MORE = {".opus", ".m4a", ".flac", ".aiff", ".aif", ".caf", ".wma", ".oga", ".ogg", ".aac", ".mka", ".wav", ".mp3"}
@@ -20,14 +21,14 @@ COUNT, RATE = 160, 11025
 def is_audio(path): return os.path.splitext(path)[1].lower() in MORE or (mimetypes.guess_type(path)[0] or "").startswith("audio/")
 
 def _run(*a, **k):
-    try: return subprocess.run(a, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=600, **k).stdout
+    try: return subprocess.run(a, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=600, **QUIET, **k).stdout
     except (OSError, subprocess.SubprocessError): return b""
 
 def load(path):
     if not is_audio(path) or not os.path.isfile(path): return None
     path = os.path.abspath(path)
     try:
-        d = json.loads(_run("ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_type:format=duration", "-of", "json", "file:" + path) or b"{}")
+        d = json.loads(_run(tool("ffprobe"), "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_type:format=duration", "-of", "json", "file:" + path) or b"{}")
         s = float(d["format"]["duration"])
         if not d["streams"] or not 0 < s < 1e7: return None
     except (ValueError, KeyError, TypeError): return None
@@ -42,12 +43,12 @@ def find(s, home):
 
 def measure(path):
     """L'onde : 160 niveaux, de 0 à 255."""
-    try: total = float(_run("ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", "file:" + path))
+    try: total = float(_run(tool("ffprobe"), "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", "file:" + path))
     except ValueError: return None
     if not 0 < total < 1e7: return None
     def read(*at):
         a = array.array("f")
-        raw = _run("ffmpeg", "-v", "error", *at, "-i", "file:" + path, "-map", "0:a:0", "-ac", "1", "-ar", str(RATE), "-f", "f32le", "-")
+        raw = _run(tool("ffmpeg"), "-v", "error", *at, "-i", "file:" + path, "-map", "0:a:0", "-ac", "1", "-ar", str(RATE), "-f", "f32le", "-")
         a.frombytes(raw[:len(raw) // 4 * 4])
         return a
     def loud(a): return (sum(map(operator.mul, a, a)) / len(a)) ** 0.5 if len(a) else 0

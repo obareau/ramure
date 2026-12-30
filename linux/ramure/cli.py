@@ -10,6 +10,7 @@ from . import export, formats  # noqa: E402
 from .canon import Library  # noqa: E402
 from .model import Failure, MindMap, flat  # noqa: E402
 from .prefs import prefs  # noqa: E402
+from .system import fonts  # noqa: E402
 
 
 def read(path):
@@ -19,6 +20,7 @@ def read(path):
 
 def run(a):
     qt = QApplication(sys.argv[:1])  # noqa: F841 — les polices et les images en ont besoin
+    fonts(qt, menus=False)
     prefs.volatile()
     if a[0] == "--selftest":
         from .selftest import run as go

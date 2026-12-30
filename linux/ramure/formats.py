@@ -7,6 +7,7 @@ from xml.parsers import expat
 from . import pictures, sound, stamps
 from .model import SIGNALS, Arrow, Attribute, Canon, Failure, Idea, Look, MindMap, NamedStyle, Picture, Spot, b64, lines
 from .rundown import clock, parse as duration
+from .system import from_uri, remote, to_uri
 from .theme import css
 
 FOREIGN = ("mm", "opml", "md", "markdown", "txt")
@@ -119,7 +120,7 @@ def freeplane(m, folder=""):
         if i.spot: attribute("place", f"{int(i.spot.x)} {int(i.spot.y)} {'gauche' if i.spot.left else 'droite'}")
         if i.canon: attribute("canon", i.canon.path + "#" + i.canon.mark)
         if i.seconds is not None: attribute("durée", clock(i.seconds))
-        if i.sound: attribute("son", "file://" + quote(i.sound.path))
+        if i.sound: attribute("son", to_uri(i.sound.path))
         if i.picture and i.picture.id in m.images:
             d = m.images[i.picture.id]
             w = pictures.size(d)[0]
@@ -261,7 +262,7 @@ class _Tree:
         elif n == "voile" and v == "oui": i.secret = True
         elif n == "durée" and i.seconds is None and duration(v): i.seconds = duration(v)
         elif n == "son" and not i.sound and v.startswith("file:"):
-            i.sound = sound.load(unquote(urlparse(v).path))
+            i.sound = None if remote(from_uri(v)) else sound.load(from_uri(v))
             return bool(i.sound)
         else: return False
         return True
@@ -326,7 +327,8 @@ class _Tree:
         for id, uri, scale in self.pending:
             if id in out: self.skip("images en plus sur une même idée"); continue
             if uri.lower().startswith("http"): self.skip("images en ligne"); continue
-            path = unquote(urlparse(uri).path if uri.startswith("file:") else uri)
+            path = from_uri(uri) if uri.startswith("file:") else unquote(uri)
+            if remote(path): self.skip("images introuvables"); continue
             got = pictures.load(path if os.path.isabs(path) else os.path.join(self.folder, path)) if os.path.isabs(path) or self.folder else None
             if not got: self.skip("images introuvables"); continue
             pic, d = got

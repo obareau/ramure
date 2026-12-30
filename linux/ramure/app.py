@@ -4,27 +4,21 @@ import os
 import sys
 from pathlib import Path
 
-from PyQt6.QtCore import QLibraryInfo, QTimer, QTranslator, QUrl, Qt
+from PyQt6.QtCore import QEvent, QLibraryInfo, QObject, QTimer, QTranslator, QUrl, Qt
 from PyQt6.QtGui import QColor, QDesktopServices, QIcon, QPalette
 from PyQt6.QtNetwork import QLocalServer, QLocalSocket
-from PyQt6.QtWidgets import QApplication, QFileDialog, QMessageBox
+from PyQt6.QtWidgets import QApplication, QFileDialog, QLineEdit, QMessageBox, QPlainTextEdit, QTextEdit
 
 from . import VERSION, dialogs, flash, formats
 from .canon import vault
 from .model import Failure, Idea, MindMap, new_id
 from .models import Shelf, write_file
 from .prefs import prefs
+from .system import APP, NAME, WINDOWS, command, fonts, let_front, prepare, shared, socket_path, state_dir
 from .tour import tour
 from .window import Window
 
-HERE = Path(__file__).resolve().parent
 OPEN = "Cartes et plans (*.ramure *.mm *.opml *.md *.markdown *.txt);;Carte Ramure (*.ramure);;Tous les fichiers (*)"
-
-def socket_path(): return os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", f"ramure-{os.getuid()}.sock")
-def state_dir(): return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "Ramure" / "brouillons"
-def shared(name):
-    """Un fichier livré avec l'app : guide, icône."""
-    return next((p for p in (HERE / "data" / name, HERE.parent / "build" / name, HERE.parent / "data" / name) if p.exists()), None)
 
 
 def dress(app):
@@ -41,9 +35,18 @@ def dress(app):
     app.setStyleSheet("QToolTip{background:#262421;color:#F3EEE3;border:1px solid #4A453E;padding:3px} QMenuBar{background:#1B1A18} QMenuBar::item{padding:5px 9px;background:transparent} QMenuBar::item:selected{background:#35322E;border-radius:4px}")
 
 
+class AltGr(QObject):
+    """Windows confond AltGr et Ctrl+Alt : dans un texte, @ ou } s'écrivent au lieu de lancer un raccourci."""
+    BOTH = Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier
+    def eventFilter(self, o, e):
+        if e.type() == QEvent.Type.ShortcutOverride and e.modifiers() & self.BOTH == self.BOTH and e.text().isprintable() and e.text() and isinstance(o, (QLineEdit, QTextEdit, QPlainTextEdit)): e.accept(); return True
+        return False
+
+
 class Ramure:
     def __init__(self, qt):
         self.qt, self.windows, self.shelf, self.server = qt, [], None, None
+        if WINDOWS: self.altgr = AltGr(qt); qt.installEventFilter(self.altgr)
         self.flash = flash.Flash(self._editors, lambda m: self.add(m, changed=True), self._flashed)
         qt.applicationStateChanged.connect(lambda s: vault.reload() if s == Qt.ApplicationState.ApplicationActive else None)
 
@@ -147,16 +150,19 @@ class Ramure:
             return
         name = next((n for n, b in flash.COMBOS if b == now), now)
         l = ["Fermer"] + (["Retirer"] if now else []) + [n for n, b in flash.COMBOS if b != now]
-        k = dialogs.choose(w, "Raccourci de la saisie éclair", (f"Raccourci actuel : {name}." if now else "Aucun raccourci pour l'instant.") + "\nIl s'ajoute aux raccourcis personnalisés de GNOME et marche depuis n'importe quelle app, même si Ramure est fermée.", l)
+        how = "Il marche depuis n'importe quelle app, même si Ramure est fermée : un petit guetteur démarre avec ta session Windows. « Retirer » l'enlève." if WINDOWS else "Il s'ajoute aux raccourcis personnalisés de GNOME et marche depuis n'importe quelle app, même si Ramure est fermée."
+        k = dialogs.choose(w, "Raccourci de la saisie éclair", (f"Raccourci actuel : {name}." if now else "Aucun raccourci pour l'instant.") + "\n" + how, l)
         if not k: return
-        ok = flash.set_hotkey(dict(flash.COMBOS).get(l[k], ""), command())
-        if not ok: dialogs.tell(w, "GNOME a refusé ce raccourci", "Ajoute-le à la main dans Paramètres → Clavier, avec la commande : ramure --eclair")
+        ok = flash.set_hotkey(dict(flash.COMBOS).get(l[k], ""), " ".join(f'"{x}"' if "/" in x else x for x in command()) + " --eclair")
+        if ok: return
+        if WINDOWS: dialogs.tell(w, "Ce raccourci est déjà pris", "Une autre app utilise ces touches. Choisis-en un autre, ou libère-les dans cette app.")
+        else: dialogs.tell(w, "GNOME a refusé ce raccourci", "Ajoute-le à la main dans Paramètres → Clavier, avec la commande : ramure --eclair")
 
     def show_guide(self):
         g = shared("guide/guide.html")
         if g: QDesktopServices.openUrl(QUrl.fromLocalFile(str(g)))
         else: QDesktopServices.openUrl(QUrl("https://github.com/obareau/ramure/blob/main/docs/GUIDE.md"))
-    def about(self, w): QMessageBox.about(w, "Ramure", f"<b>Ramure {VERSION}</b> pour Linux<br>Une idée en appelle une autre.<br><br>Olivier Bareau, licence MIT.<br><a href='https://github.com/obareau/ramure'>github.com/obareau/ramure</a>")
+    def about(self, w): QMessageBox.about(w, "Ramure", f"<b>Ramure {VERSION}</b> pour {NAME}<br>Une idée en appelle une autre.<br><br>Olivier Bareau, licence MIT.<br><a href='https://github.com/obareau/ramure'>github.com/obareau/ramure</a>")
 
     # une seule instance
 
@@ -185,17 +191,12 @@ class Ramure:
         if not d.get("files"): self.new() if d.get("new") or not self.windows else (self.windows[0].show(), self.windows[0].raise_(), self.windows[0].activateWindow())
 
 
-def command():
-    """De quoi relancer cette app : « ramure » une fois installée, sinon le lanceur du dépôt."""
-    import shutil
-    here = HERE.parent / "bin" / "ramure"
-    return (f'"{here}"' if here.exists() else "ramure" if shutil.which("ramure") else f"{sys.executable} -m ramure") + " --eclair"
-
 def ask_running(order):
     """Passe la demande à l'instance déjà ouverte. Faux s'il n'y en a pas."""
     s = QLocalSocket()
     s.connectToServer(socket_path())
     if not s.waitForConnected(500): return False
+    let_front()
     s.write(json.dumps(order).encode() + b"\n")
     s.waitForBytesWritten(1000)
     if s.state() == QLocalSocket.LocalSocketState.ConnectedState: s.waitForDisconnected(1500)
@@ -203,21 +204,24 @@ def ask_running(order):
 
 
 def main(args):
+    prepare()
     QApplication.setApplicationName("Ramure")
     QApplication.setOrganizationName("Ramure")
     QApplication.setApplicationVersion(VERSION)
-    QApplication.setDesktopFileName("io.github.obareau.ramure")
+    QApplication.setDesktopFileName(APP)
     qt = QApplication(sys.argv[:1])
     files = [os.path.abspath(QUrl(a).toLocalFile() if a.startswith("file:") else a) for a in args if not a.startswith("--")]
     order = {"files": files, "eclair": "--eclair" in args, "new": "--neuve" in args, "token": os.environ.get("XDG_ACTIVATION_TOKEN", "")}
     if ask_running(order): return 0
     dress(qt)
+    fonts(qt)
     t = QTranslator(qt)
     if t.load("qtbase_fr", QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)): qt.installTranslator(t)
     icon = shared("ramure.png")
-    qt.setWindowIcon(QIcon.fromTheme("io.github.obareau.ramure", QIcon(str(icon)) if icon else QIcon()))
+    qt.setWindowIcon(QIcon.fromTheme(APP, QIcon(str(icon)) if icon else QIcon()))
     app = Ramure(qt)
     app.serve()
+    if WINDOWS: flash.ensure()
     vault.reload()
     n = app.recover()
     if order["eclair"]: app.flash.open()

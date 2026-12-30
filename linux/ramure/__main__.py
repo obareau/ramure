@@ -5,6 +5,13 @@ import sys
 
 def main():
     a = sys.argv[1:]
+    # Les consoles de Windows ne sont pas en UTF-8 d'office.
+    if sys.platform == "win32":
+        for f in (sys.stdout, sys.stderr):
+            if f: f.reconfigure(encoding="utf-8", errors="replace")
+        if a[:1] == ["--veille"]:
+            from .veille import stop, watch
+            return watch(a[1]) if len(a) > 1 else 0 if stop() else 1
     if a and a[0] in ("-h", "--help", "--aide"):
         print("""ramure [cartes…]                              ouvre des cartes
 ramure --neuve                                ouvre une carte vierge

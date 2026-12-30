@@ -11,6 +11,7 @@ from PyQt6.QtWidgets import QDialog, QDialogButtonBox, QVBoxLayout, QWidget
 from . import render
 from .model import Failure
 from .panels import HINTS
+from .system import QUIET, tool
 from .theme import ACCENT, CREAM, SHINE, rgb, write
 
 
@@ -74,7 +75,7 @@ class Grow:
                                "-lavfi", "[0][1]paletteuse=dither=none:diff_mode=rectangle", "-final_delay", str(int(self.HOLD * 100)), "-loop", "0", "-f", "gif", path], self.log)
 
     def _run(self, args, log=subprocess.DEVNULL):
-        try: return subprocess.Popen(["ffmpeg", "-v", "error", "-y", *args], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=log)
+        try: return subprocess.Popen([tool("ffmpeg"), "-v", "error", "-y", *args], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=log, **QUIET)
         except OSError: raise Failure("il faut le programme ffmpeg pour faire un GIF") from None
     def _draw(self, t):
         i = QImage(self.w, self.h, QImage.Format.Format_RGB32)

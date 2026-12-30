@@ -15,6 +15,7 @@ from .grow import Sprout
 from .model import Attribute, Failure, Idea, Look, MindMap, lines, natural
 from .panels import HINTS
 from .prefs import prefs
+from .system import file_name
 from .theme import ACCENT, CREAM, DAY, NIGHT, PANEL, alpha, inset, rgb, rounded, write
 
 
@@ -46,7 +47,7 @@ def own():
 
 def clean(s):
     """Un nom de fichier sans piège, ou rien s'il n'en reste rien."""
-    return " ".join(lines(s)).replace("/", "-").replace(":", "-").replace("\0", "").strip().lstrip(".")[:60].strip() or None
+    return file_name(" ".join(lines(s)).replace("/", "-").replace(":", "-").replace("\0", "").strip().lstrip(".")[:60].strip()) or None
 def path(name): return folder() / (name + ".ramure")
 
 def write_file(file, data):

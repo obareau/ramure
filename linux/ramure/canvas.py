@@ -5,7 +5,6 @@ import time
 from collections import namedtuple
 
 from PyQt6.QtCore import QEvent, QMimeData, QPointF as P, QRectF as R, QTimer, QUrl, Qt
-from PyQt6.QtDBus import QDBusConnection, QDBusMessage
 from PyQt6.QtGui import QDesktopServices, QFont, QKeySequence, QPainter, QPalette, QPen, QTextBlockFormat, QTextCursor
 from PyQt6.QtWidgets import QApplication, QFrame, QStyle, QTextEdit, QWidget
 
@@ -15,6 +14,7 @@ from .dice import Gauge
 from .editor import nothing
 from .layout import Layout
 from .model import SIGNALS, Arrow, Attribute, Clip, Idea, Picture, Spot, lines, valid_id
+from .system import WINDOWS, show_file
 from .theme import ACCENT, CREAM, DARK, DAY, NIGHT, SHINE, alpha, block, centered, css, disc, inset, metrics, mono, rounded, rgb
 
 K, M = Qt.Key, Qt.KeyboardModifier
@@ -992,12 +992,9 @@ def open_link(s):
     """Adresses web et courrier seulement ; un fichier est montré dans le gestionnaire de fichiers, jamais lancé."""
     u = QUrl(s)
     k = u.scheme().lower()
+    # « C:\\notes » n'est pas une adresse en « c: ».
+    if WINDOWS and (len(k) == 1 or s.startswith("\\\\")): u, k = QUrl.fromLocalFile(s), "file"
     if not k and "." in s and not s.startswith("/"): u, k = QUrl("https://" + s), "https"
     if k in ("http", "https", "mailto"): QDesktopServices.openUrl(u)
-    elif k in ("", "file") and os.path.exists(u.path() or s): show_file(u.path() or s)
+    elif k in ("", "file") and os.path.exists(path := (u.toLocalFile() if WINDOWS else u.path()) or s): show_file(path)
     else: beep()
-
-def show_file(path):
-    m = QDBusMessage.createMethodCall("org.freedesktop.FileManager1", "/org/freedesktop/FileManager1", "org.freedesktop.FileManager1", "ShowItems")
-    m.setArguments([[QUrl.fromLocalFile(path).toString(QUrl.ComponentFormattingOption.FullyEncoded)], ""])
-    if QDBusConnection.sessionBus().call(m, timeout=3000).type() == QDBusMessage.MessageType.ErrorMessage: QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.dirname(path)))

@@ -96,7 +96,7 @@ class Library:
                 stem, ext = os.path.splitext(f)
                 if f.startswith(".") or ext.lower() != ".md" or stem.lower() in SKIP: continue
                 full = os.path.join(d, f)
-                path = os.path.relpath(full, base)
+                path = os.path.relpath(full, base).replace(os.sep, "/")
                 try:
                     s = os.stat(full)
                     if s.st_size >= 2_000_000: continue

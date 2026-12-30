@@ -9,6 +9,7 @@ from PyQt6.QtWidgets import QApplication, QFrame, QTextEdit, QWidget
 from . import render
 from .model import Idea, MindMap, flat
 from .panels import HINTS
+from .system import WINDOWS
 from .theme import ACCENT, CREAM, DARK, NIGHT, SHINE, alpha, block, mono, rgb, rounded, write
 
 # Où l'idée peut aller. `editor` vide : une carte neuve.
@@ -179,3 +180,5 @@ def set_hotkey(binding, command="ramure --eclair"):
         _gs("set", SCHEMA, "custom-keybindings", str(others + [PLACE] if binding else others))
         return True
     except (OSError, ValueError, SyntaxError, subprocess.SubprocessError): return False
+
+if WINDOWS: from .veille import COMBOS, ensure, hotkey, set_hotkey  # noqa: E402, F401, F811

@@ -10,7 +10,7 @@ import wave
 from pathlib import Path
 
 from PyQt6.QtCore import QByteArray, QEvent, QMimeData, QPoint, QPointF as P, QRectF as R, Qt
-from PyQt6.QtGui import QImage, QImageReader, QMouseEvent
+from PyQt6.QtGui import QFontInfo, QImage, QImageReader, QMouseEvent
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
@@ -20,12 +20,14 @@ from .canon import Library
 from .canvas import Field
 from .dice import Combat, Dice, Gauge, Throw
 from .editor import Editor
-from .flash import Flash
+from .flash import Flash, Pen
 from .grow import Sprout
 from .layout import Drop, Layout
 from .model import Arrow, Attribute, Canon, Clip, Failure, Idea, Look, MindMap, NamedStyle, Sound
 from .prefs import prefs
 from .story import Story, Teller
+from .system import WINDOWS, file_name, from_uri, remote, to_uri
+from .theme import mono
 from .tour import tour
 from .window import matcher
 
@@ -268,10 +270,10 @@ class Checks:
         (d / "gens").mkdir(parents=True)
         (d / "_gabarits").mkdir()
         card = "---\nname: Zoé-7\ntype: personnage\nstatut: canonique\naliases: [\"Zoé, la muette\", Z7]\nrace: robotarii\ndate: 2026-01-01\n---\n# Zoé\nElle se tait.\n"
-        (d / "gens/zoe-7.md").write_text(card)
-        (d / "gens/pol.md").write_text("---\nstatut: stub\n---\nPol\n")
-        (d / "_gabarits/x.md").write_text("x")
-        (d / "index.md").write_text("x")
+        (d / "gens/zoe-7.md").write_text(card, "utf-8")
+        (d / "gens/pol.md").write_text("---\nstatut: stub\n---\nPol\n", "utf-8")
+        (d / "_gabarits/x.md").write_text("x", "utf-8")
+        (d / "index.md").write_text("x", "utf-8")
         l = Library.scan(str(d))
         c, p = l.named("ZOE 7"), l.named("pol")
         self.ok(len(l.cards) == 2 and c and c.names == ["Zoé-7", "zoe-7", "Zoé, la muette", "Z7"], "canon : en-têtes lus, gabarits et index laissés de côté")
@@ -280,9 +282,9 @@ class Checks:
         i.attributes = [Attribute("race", "humaine")]
         self.ok(l.state(i).kind == "clash" and "robotarii" in l.state(i).what[0], "canon : un attribut qui contredit la fiche est nommé")
         i.attributes = []
-        (d / "gens/zoe-7.md").write_text(card.replace("2026-01-01", "2026-02-02"))
+        (d / "gens/zoe-7.md").write_text(card.replace("2026-01-01", "2026-02-02"), "utf-8")
         self.ok(Library.scan(str(d)).state(i).kind == "ok", "canon : la date de révision seule ne compte pas")
-        (d / "gens/zoe-7.md").write_text(card.replace("se tait", "parle"))
+        (d / "gens/zoe-7.md").write_text(card.replace("se tait", "parle"), "utf-8")
         n = Library.scan(str(d), l)
         self.ok(n.state(i).kind == "changed" and Library.difference(i.canon, n.card(i.canon)) == [(True, "Elle se tait."), (False, "Elle parle.")], "canon : une fiche modifiée se voit, ligne à ligne")
         (d / "gens/zoe-7.md").unlink()
@@ -318,7 +320,7 @@ class Checks:
         empty = models.own() == []
         models.save(m, "Zèbre")
         models.save(m, "Âne")
-        (models.folder() / "cassé.ramure").write_text("{")
+        (models.folder() / "cassé.ramure").write_text("{", "utf-8")
         self.ok(empty and [x.name for x in models.own()] == ["Âne", "Zèbre"] and models.own()[0].map == m, "modèle : rangés, relus, un fichier abîmé ne gêne pas")
         got = []
         s = models.Shelf(got.append)
@@ -638,9 +640,24 @@ class Checks:
         self.app.windows.append(w)
         w.close()
         self.ok(not list(self.state.glob("*.ramure")), "fermer sans enregistrer : le brouillon part aussi")
-        (self.tmp / "plan.md").write_text("# T\n- a\n  - b\n")
+        (self.tmp / "plan.md").write_text("# T\n- a\n  - b\n", "utf-8")
         w = self.app.open(str(self.tmp / "plan.md"))
         self.ok(w and w.path is None and w.editor.modified and w.editor.map.root.count == 3, "import : une carte neuve, l'original n'est jamais réécrit")
+        self.close(w)
+
+    def test_windows(self):
+        if not WINDOWS: return
+        for p in ("C:\\Mes sons\\été #1.wav", "D:/a b.mp3"): self.ok(from_uri(to_uri(p)) == p.replace("\\", "/"), f"windows : « {p} » fait l'aller-retour en adresse")
+        self.ok(from_uri("file:/C:/x%20y.png") == "C:/x y.png", "windows : une adresse écrite par Freeplane")
+        self.ok(remote(from_uri("file:////serveur/x.png")) and remote("\\\\serveur\\x") and not remote("C:\\x"), "windows : un import ne va pas chercher sur le réseau")
+        self.ok((file_name('a<b>?"c. '), file_name("CON"), file_name("Console")) == ("a-b---c", "_CON", "Console"), "windows : noms de fichiers permis")
+        self.ok(QFontInfo(mono(20)).family() == "DejaVu Sans Mono", "windows : la police d'Ubuntu est là")
+        w = self.app.add(MindMap(I("T")))
+        f, hit = Pen(w, lambda e: False), []
+        w.actions_["deck"].triggered.connect(lambda: hit.append(1))
+        f.show(); f.setFocus()
+        QTest.sendKeyEvent(QTest.KeyAction.Click, f, K.Key_R, "@", CTRL | ALT)
+        self.ok(f.toPlainText() == "@" and not hit, "windows : AltGr écrit le signe")
         self.close(w)
 
     def close(self, w): self.answer = 1; w.close(); QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
