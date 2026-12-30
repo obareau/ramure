@@ -47,7 +47,7 @@ for f in (ROOT / "data/fonts/licences").glob("*.txt"): shutil.copy(f, lic / f"Po
 py = Path(sys.base_prefix) / "LICENSE.txt"
 if py.exists(): shutil.copy(py, lic / "Python.txt")
 (lic / "LISEZ-MOI.txt").write_text(f"""Le code de Ramure est sous licence MIT : LICENSE.txt.
-https://github.com/obareau/ramure/tree/windows
+https://github.com/obareau/ramure/tree/v{version}-windows
 
 Ce programme contient aussi PyQt6, sous GPL 3. Pris en entier, il se redistribue donc aux conditions de la GPL 3.
 
