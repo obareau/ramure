@@ -10,7 +10,9 @@ def main():
         for f in (sys.stdout, sys.stderr):
             if f: f.reconfigure(encoding="utf-8", errors="replace")
         if a[:1] == ["--veille"]:
-            from .veille import stop, watch
+            from .veille import ensure, stop, watch
+            # L'installateur, après une mise à jour : le guetteur repart avec ce programme-ci.
+            if a[1:] == ["reprise"]: stop(); ensure(); return 0
             return watch(a[1]) if len(a) > 1 else 0 if stop() else 1
     if a and a[0] in ("-h", "--help", "--aide"):
         print("""ramure [cartes…]                              ouvre des cartes

@@ -81,6 +81,8 @@ def prepare():
     if not WINDOWS: return
     os.environ.setdefault("QT_QPA_PLATFORM", "windows:fontengine=freetype")
     import ctypes
+    # L'installateur reconnaît ainsi que Ramure est ouverte. La marque disparaît avec elle.
+    ctypes.windll.kernel32.CreateMutexW(None, False, "Ramure-ouverte")
     ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP)
 
 def fonts(qt, menus=True):
