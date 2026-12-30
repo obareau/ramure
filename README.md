@@ -6,14 +6,14 @@
 
 **Des cartes mentales qui donnent envie d'écrire.**
 
-La version Ubuntu, sans compte, sans abonnement, sans réseau.<br>
+La version Windows, sans compte, sans abonnement, sans réseau.<br>
 Tes cartes sont des fichiers à toi, et elle ouvre ceux de Freeplane.
 
-[**Télécharger**](https://github.com/obareau/ramure/releases/tag/v1.12.1-ubuntu) · [Guide complet](docs/GUIDE-ubuntu.md) · [Nouveautés](https://github.com/obareau/ramure/releases)
+[**Télécharger**](https://github.com/obareau/ramure/releases/tag/v1.12.1-windows) · [Guide complet](docs/GUIDE-windows.md) · [Nouveautés](https://github.com/obareau/ramure/releases)
 
-Ubuntu · Python et Qt 6 · licence MIT
+Windows 64 bits · Python et Qt 6 · code sous licence MIT
 
-Pour le Mac, c'est la [branche main](https://github.com/obareau/ramure/tree/main).
+Pour le Mac, c'est la [branche main](https://github.com/obareau/ramure/tree/main) ; pour Ubuntu, la [branche ubuntu](https://github.com/obareau/ramure/tree/ubuntu).
 
 </div>
 
@@ -79,7 +79,7 @@ Ces outils restent dans les menus tant que tu ne les appelles pas.
 
 ![Une idée dévoilée surgit chez les joueurs ; les points de vie du drone, non](docs/voile.gif)
 
-Voile une branche : elle disparaît chez les joueurs. Écris `*PV` au lieu de `PV`, et les points de vie d'un adversaire restent entre toi et ta carte. Dés, pile ou face, combat au tour par tour et journal sont sous la carte. → [Guide](docs/GUIDE-ubuntu.md#mener-une-partie)
+Voile une branche : elle disparaît chez les joueurs. Écris `*PV` au lieu de `PV`, et les points de vie d'un adversaire restent entre toi et ta carte. Dés, pile ou face, combat au tour par tour et journal sont sous la carte. → [Guide](docs/GUIDE-windows.md#mener-une-partie)
 
 ![L'écran du MJ : dés, combat, journal](docs/mj.png)
 
@@ -87,34 +87,32 @@ Voile une branche : elle disparaît chez les joueurs. Écris `*PV` au lieu de `P
 
 ![Le conducteur : l'ordre de passage, le texte à dire, le temps qui reste et le retard](docs/antenne.gif)
 
-Donne une durée aux idées, dépose tes sons, puis **Ctrl+Alt+P**. La carte devient un conducteur : l'ordre de passage à gauche, ton texte en grand, et en haut le temps qui reste, l'avance ou le retard. **F** le met en plein écran. → [Guide](docs/GUIDE-ubuntu.md#passer-à-lantenne)
+Donne une durée aux idées, dépose tes sons, puis **Ctrl+Alt+P**. La carte devient un conducteur : l'ordre de passage à gauche, ton texte en grand, et en haut le temps qui reste, l'avance ou le retard. **F** le met en plein écran. → [Guide](docs/GUIDE-windows.md#passer-à-lantenne)
 
 ### Noter un patch de synthé
 
 ![Des modules reliés par des câbles de couleur](docs/patch.png)
 
-Une idée devient un module avec ses prises ; on tire les câbles audio, CV, gate et MIDI. Ramure en fait une feuille à recopier. → [Guide](docs/GUIDE-ubuntu.md#patcher)
+Une idée devient un module avec ses prises ; on tire les câbles audio, CV, gate et MIDI. Ramure en fait une feuille à recopier. → [Guide](docs/GUIDE-windows.md#patcher)
 
 ### Et encore
 
-- **Vérifier avec le canon** : lier les idées à des fiches Markdown, un coffre Obsidian par exemple, et voir ce qui ne concorde plus. → [Guide](docs/GUIDE-ubuntu.md#vérifier-avec-le-canon)
+- **Vérifier avec le canon** : lier les idées à des fiches Markdown, un coffre Obsidian par exemple, et voir ce qui ne concorde plus. → [Guide](docs/GUIDE-windows.md#vérifier-avec-le-canon)
 
 ## Installer
 
-1. Télécharge `ramure_1.12.1_all.deb` depuis la [page de la version](https://github.com/obareau/ramure/releases/tag/v1.12.1-ubuntu).
-2. Dans un terminal, là où il est :
+1. Télécharge `Ramure-1.12.1-installateur.exe` depuis la [page de la version](https://github.com/obareau/ramure/releases/tag/v1.12.1-windows) et ouvre-le. Il s'installe pour ton compte, sans droits d'administrateur.
+2. Le programme n'est pas signé : si Windows affiche un avertissement, clique sur **Informations complémentaires**, puis **Exécuter quand même**.
 
-```bash
-sudo apt install ./ramure_1.12.1_all.deb
-```
+Ramure apparaît dans le menu Démarrer, et un double-clic sur une carte `.ramure` l'ouvre. Pour l'enlever : Paramètres → Applications. Tes cartes restent.
 
-Ramure apparaît dans les applications, et un double-clic sur une carte `.ramure` l'ouvre. Pour l'enlever : `sudo apt remove ramure`.
+Sans installation : décompresse `Ramure-1.12.1-windows.zip` et lance `Ramure.exe`.
 
 ### Ce qui change par rapport au Mac
 
 - Les fichiers `.ramure` sont les mêmes, dans les deux sens.
 - ⌘ devient Ctrl et ⌥ devient Alt.
-- Le raccourci de la saisie éclair passe par GNOME. Ailleurs, lie une touche à `ramure --eclair`.
+- Le raccourci de la saisie éclair est à choisir dans le menu Fichier. Un petit guetteur démarre alors avec ta session Windows ; « Retirer » l'enlève.
 - Un son rangé par le Mac se retrouve s'il est à côté de la carte. Sinon, Ramure demande où il est.
 - Pas d'onglets ni d'historique des versions du système. À la place : enregistrement automatique, brouillon repris après un arrêt brutal, et « Revenir à la version d'ouverture ».
 
@@ -130,7 +128,7 @@ Ramure apparaît dans les applications, et un double-clic sur une carte `.ramure
 | **Ctrl+F**, **Ctrl+0** | chercher, voir toute la carte |
 | **F1** | le guide |
 
-La carte d'accueil de l'app rappelle l'essentiel, et le guide donne [tous les raccourcis](docs/GUIDE-ubuntu.md#tous-les-raccourcis).
+La carte d'accueil de l'app rappelle l'essentiel, et le guide donne [tous les raccourcis](docs/GUIDE-windows.md#tous-les-raccourcis).
 
 <details>
 <summary>Voir la carte d'accueil</summary>
@@ -162,27 +160,43 @@ Une carte `.ramure` est du JSON lisible. Un import crée toujours une nouvelle c
 
 ## Construire
 
-```bash
-git clone -b ubuntu https://github.com/obareau/ramure.git
+Il faut Python 3.12 ou plus récent. Pour essayer sans installer :
+
+```powershell
+git clone -b windows https://github.com/obareau/ramure.git
 cd ramure
-linux/bin/ramure        # essayer sans installer
-linux/build_deb.sh      # fabriquer le paquet dans linux/build/
+python -m pip install PyQt6
+python linux\bin\ramure
 ```
 
-L'app est dans `linux/`, en Python et PyQt6. Les sources Swift du Mac restent à côté, intactes : elles servent de référence.
+Pour fabriquer l'installateur et le zip dans `linux\build` :
+
+```powershell
+python -m pip install pyinstaller pillow
+winget install JRSoftware.InnoSetup
+python linux\windows\fabrique.py
+```
+
+Il faut aussi, dans `linux\build\ffmpeg`, les fichiers du dossier `bin` et la licence d'un paquet « win64-lgpl-shared » de [FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds/releases). Sans eux, Ramure marche, mais pas les GIF ni les ondes des sons.
+
+L'app est dans `linux/`, en Python et PyQt6 : c'est le même code pour Ubuntu et pour Windows. Ce qui les distingue tient surtout dans `system.py` et `veille.py`. Les sources Swift du Mac restent à côté, intactes : elles servent de référence.
 
 <details>
 <summary>En ligne de commande</summary>
 
-```bash
-ramure --selftest                               # contrôles automatiques
-ramure --export carte.mm carte.pdf --nuit       # convertir sans ouvrir de fenêtre
-ramure --export carte.ramure carte.gif          # la carte qui pousse
-ramure --canon dossier carte.ramure             # lister ce qui diverge des fiches
+```powershell
+ramure-console --selftest                               # contrôles automatiques
+ramure-console --export carte.mm carte.pdf --nuit       # convertir sans ouvrir de fenêtre
+ramure-console --export carte.ramure carte.gif          # la carte qui pousse
+ramure-console --canon dossier carte.ramure             # lister ce qui diverge des fiches
 ```
+
+`ramure-console.exe` est à côté de `Ramure.exe`, dans `%LOCALAPPDATA%\Programs\Ramure`.
 
 </details>
 
 ## Licence
 
-[MIT](LICENSE). Un souci, une envie : les [issues](https://github.com/obareau/ramure/issues) sont ouvertes.
+Le code de Ramure est sous licence [MIT](LICENSE). Le programme à télécharger contient aussi PyQt6, sous GPL 3 : les licences sont dans son dossier `Licences`.
+
+Un souci, une envie : les [issues](https://github.com/obareau/ramure/issues) sont ouvertes.
