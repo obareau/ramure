@@ -14,7 +14,7 @@ Tes cartes sont des fichiers à toi, et elle ouvre ceux de Freeplane.
 macOS 12.3 ou plus récent · Apple Silicon et Intel · licence MIT
 
 Sous Ubuntu : [**télécharger la version Ubuntu**](https://github.com/obareau/ramure/releases/tag/v1.12.1-ubuntu) · [son code](https://github.com/obareau/ramure/tree/ubuntu)<br>
-Sous Windows : [**télécharger la version Windows**](https://github.com/obareau/ramure/releases/tag/v1.12.1-windows) · [son code](https://github.com/obareau/ramure/tree/windows)
+Sous Windows : [**télécharger la version Windows**](https://github.com/obareau/ramure/releases/tag/v1.12.1-windows) · [son code](https://github.com/obareau/ramure/tree/ubuntu)
 
 </div>
 
