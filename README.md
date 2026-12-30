@@ -6,14 +6,16 @@
 
 **Des cartes mentales qui donnent envie d'écrire.**
 
-La version Windows, sans compte, sans abonnement, sans réseau.<br>
+Les versions Ubuntu et Windows, sans compte, sans abonnement, sans réseau.<br>
 Tes cartes sont des fichiers à toi, et elle ouvre ceux de Freeplane.
 
-[**Télécharger**](https://github.com/obareau/ramure/releases/tag/v1.12.1-windows) · [Guide complet](docs/GUIDE-windows.md) · [Nouveautés](https://github.com/obareau/ramure/releases)
+**Télécharger :** [Ubuntu](https://github.com/obareau/ramure/releases/tag/v1.12.1-ubuntu) · [Windows](https://github.com/obareau/ramure/releases/tag/v1.12.1-windows) · [Nouveautés](https://github.com/obareau/ramure/releases)
 
-Windows 64 bits · Python et Qt 6 · code sous licence MIT
+**Guide complet :** [Ubuntu](docs/GUIDE-ubuntu.md) · [Windows](docs/GUIDE-windows.md)
 
-Pour le Mac, c'est la [branche main](https://github.com/obareau/ramure/tree/main) ; pour Ubuntu, la [branche ubuntu](https://github.com/obareau/ramure/tree/ubuntu).
+Ubuntu · Windows 64 bits · Python et Qt 6 · code sous licence MIT
+
+Pour le Mac, c'est la [branche main](https://github.com/obareau/ramure/tree/main).
 
 </div>
 
@@ -101,6 +103,19 @@ Une idée devient un module avec ses prises ; on tire les câbles audio, CV, gat
 
 ## Installer
 
+### Ubuntu
+
+1. Télécharge `ramure_1.12.1_all.deb` depuis la [page de la version](https://github.com/obareau/ramure/releases/tag/v1.12.1-ubuntu).
+2. Dans un terminal, là où il est :
+
+```bash
+sudo apt install ./ramure_1.12.1_all.deb
+```
+
+Ramure apparaît dans les applications, et un double-clic sur une carte `.ramure` l'ouvre. Pour l'enlever : `sudo apt remove ramure`.
+
+### Windows
+
 1. Télécharge `Ramure-1.12.1-installateur.exe` depuis la [page de la version](https://github.com/obareau/ramure/releases/tag/v1.12.1-windows) et ouvre-le. Il s'installe pour ton compte, sans droits d'administrateur.
 2. Le programme n'est pas signé : si Windows affiche un avertissement, clique sur **Informations complémentaires**, puis **Exécuter quand même**.
 
@@ -112,7 +127,7 @@ Sans installation : décompresse `Ramure-1.12.1-windows.zip` et lance `Ramure.ex
 
 - Les fichiers `.ramure` sont les mêmes, dans les deux sens.
 - ⌘ devient Ctrl et ⌥ devient Alt.
-- Le raccourci de la saisie éclair est à choisir dans le menu Fichier. Un petit guetteur démarre alors avec ta session Windows ; « Retirer » l'enlève.
+- Le raccourci de la saisie éclair est à choisir dans le menu Fichier. Sous Ubuntu, il passe par GNOME ; ailleurs, lie une touche à `ramure --eclair`. Sous Windows, un petit guetteur démarre alors avec ta session, et « Retirer » l'enlève.
 - Un son rangé par le Mac se retrouve s'il est à côté de la carte. Sinon, Ramure demande où il est.
 - Pas d'onglets ni d'historique des versions du système. À la place : enregistrement automatique, brouillon repris après un arrêt brutal, et « Revenir à la version d'ouverture ».
 
@@ -160,10 +175,23 @@ Une carte `.ramure` est du JSON lisible. Un import crée toujours une nouvelle c
 
 ## Construire
 
-Il faut Python 3.12 ou plus récent. Pour essayer sans installer :
+Il faut Python 3.12 ou plus récent.
+
+### Ubuntu
+
+```bash
+git clone -b ubuntu https://github.com/obareau/ramure.git
+cd ramure
+linux/bin/ramure        # essayer sans installer
+linux/build_deb.sh      # fabriquer le paquet dans linux/build/
+```
+
+### Windows
+
+Pour essayer sans installer :
 
 ```powershell
-git clone -b windows https://github.com/obareau/ramure.git
+git clone -b ubuntu https://github.com/obareau/ramure.git
 cd ramure
 python -m pip install PyQt6
 python linux\bin\ramure
@@ -179,24 +207,26 @@ python linux\windows\fabrique.py
 
 Il faut aussi, dans `linux\build\ffmpeg`, les fichiers du dossier `bin` et la licence d'un paquet « win64-lgpl-shared » de [FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds/releases). Sans eux, Ramure marche, mais pas les GIF ni les ondes des sons.
 
+### Le code
+
 L'app est dans `linux/`, en Python et PyQt6 : c'est le même code pour Ubuntu et pour Windows. Ce qui les distingue tient surtout dans `system.py` et `veille.py`. Les sources Swift du Mac restent à côté, intactes : elles servent de référence.
 
 <details>
 <summary>En ligne de commande</summary>
 
-```powershell
-ramure-console --selftest                               # contrôles automatiques
-ramure-console --export carte.mm carte.pdf --nuit       # convertir sans ouvrir de fenêtre
-ramure-console --export carte.ramure carte.gif          # la carte qui pousse
-ramure-console --canon dossier carte.ramure             # lister ce qui diverge des fiches
+```bash
+ramure --selftest                               # contrôles automatiques
+ramure --export carte.mm carte.pdf --nuit       # convertir sans ouvrir de fenêtre
+ramure --export carte.ramure carte.gif          # la carte qui pousse
+ramure --canon dossier carte.ramure             # lister ce qui diverge des fiches
 ```
 
-`ramure-console.exe` est à côté de `Ramure.exe`, dans `%LOCALAPPDATA%\Programs\Ramure`.
+Sous Windows, c'est `ramure-console` au lieu de `ramure`. Il est à côté de `Ramure.exe`, dans `%LOCALAPPDATA%\Programs\Ramure`.
 
 </details>
 
 ## Licence
 
-Le code de Ramure est sous licence [MIT](LICENSE). Le programme à télécharger contient aussi PyQt6, sous GPL 3 : les licences sont dans son dossier `Licences`.
+Le code de Ramure est sous licence [MIT](LICENSE). Le programme Windows à télécharger contient aussi PyQt6, sous GPL 3 : les licences sont dans son dossier `Licences`.
 
 Un souci, une envie : les [issues](https://github.com/obareau/ramure/issues) sont ouvertes.
